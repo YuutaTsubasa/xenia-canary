@@ -546,11 +546,67 @@ void KinectCamera::ReportDepth(Clock::time_point now) {
       int(summary.with_reading * 100.0f + 0.5f), summary.nearest_mm,
       summary.middle_mm, summary.nearer_than_3m);
   frames_since_report_ = 0;
+  ReportHead();
   SaveDepthPicture(*title_depth_, fmt::format("{:02}_game", depth_reports_));
   if (title_depth_ != &frame_.depth) {
     SaveDepthPicture(frame_.depth,
                      fmt::format("{:02}_device", depth_reports_));
   }
+}
+
+// Logs the colour around the first tracked player's head in the picture the
+// title got, as numbers only: the title's face finder looks there, and a
+// tester can send these without sending a picture of themselves.
+void KinectCamera::ReportHead() {
+  const hid::motion::Body* body = nullptr;
+  for (const auto& candidate : frame_.bodies) {
+    if (candidate.joint_states[size_t(hid::motion::Joint::kHead)] !=
+        hid::motion::JointState::kNotTracked) {
+      body = &candidate;
+      break;
+    }
+  }
+  if (!body) {
+    XELOGI("Kinect camera: head report {}/{}: the device sees no head",
+           depth_reports_, kDepthReports);
+    return;
+  }
+  // Skeleton space (+x the player's right, +y up) to lens space (+x the
+  // image's right, +y down), then turned as the virtual motor is when the
+  // title's picture was reprojected.
+  const auto& joint = body->joints[size_t(hid::motion::Joint::kHead)];
+  std::array<float, 3> head = {-joint[0], -joint[1], joint[2]};
+  if (title_depth_ != &frame_.depth) {
+    const auto& r = hid::motion::V1TiltPose(float(filled_angle_)).rotation;
+    head = {r[0] * head[0] + r[1] * head[1] + r[2] * head[2],
+            r[3] * head[0] + r[4] * head[1] + r[5] * head[2],
+            r[6] * head[0] + r[7] * head[1] + r[8] * head[2]};
+  }
+  auto summary = hid::motion::SummarizeHead(*title_depth_, head);
+  if (!summary.in_picture) {
+    XELOGI(
+        "Kinect camera: head report {}/{}: the head ({:.2f} m away) is "
+        "outside the game's picture",
+        depth_reports_, kDepthReports, joint[2]);
+    return;
+  }
+  if (summary.with_colour == 0.0f) {
+    XELOGI(
+        "Kinect camera: head report {}/{}: head at pixel {},{}, {:.2f} m "
+        "away, {}x{} pixels around it; no colour there",
+        depth_reports_, kDepthReports, summary.x, summary.y, joint[2],
+        summary.size, summary.size);
+    return;
+  }
+  XELOGI(
+      "Kinect camera: head report {}/{}: head at pixel {},{}, {:.2f} m "
+      "away, {}x{} pixels around it; colour in {}% of them, brightness "
+      "{:.0f}, contrast {:.1f}, sharpness {:.1f}, saturation {:.1f} "
+      "(0-255)",
+      depth_reports_, kDepthReports, summary.x, summary.y, joint[2],
+      summary.size, summary.size, int(summary.with_colour * 100.0f + 0.5f),
+      summary.brightness, summary.contrast, summary.sharpness,
+      summary.saturation);
 }
 
 void KinectCamera::ReportTilt() {

@@ -80,6 +80,7 @@ class KinectCamera {
   // When the virtual motor's angle changed since the last frame: a log
   // line on how many frames the title got at the old angle, and with
   // motion_save_depth_pictures the first picture at the new one.
+  void ReportHead();
   void ReportTilt();
   // With motion_save_depth_pictures: `depth` as <name>.bmp in the
   // kinect_depth folder.
