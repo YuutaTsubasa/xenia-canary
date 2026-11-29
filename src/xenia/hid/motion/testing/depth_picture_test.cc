@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+#include <vector>
+
 #include "xenia/hid/motion/depth_picture.h"
 
 #include "third_party/catch/include/catch.hpp"
@@ -80,6 +82,61 @@ TEST_CASE("A coloured picture becomes a 24-bit bitmap, top row first",
   REQUIRE(bmp[pixels_at + 1] == 20);
   REQUIRE(bmp[pixels_at + 2] == 10);
   REQUIRE(bmp[pixels_at + 3] == 0x80);  // no colour: grey
+}
+
+TEST_CASE("A head summary measures the colour around the head",
+          "[motion][depth_picture]") {
+  // 100x100, lens 100 px focal, centre in the middle.
+  DepthImage picture;
+  picture.width = picture.height = 100;
+  picture.lens.focal_x = picture.lens.focal_y = 100.0f;
+  picture.lens.centre_x = picture.lens.centre_y = 50.0f;
+  picture.millimetres.assign(100 * 100, 2000);
+
+  // A head 2 m ahead, 0.4 m right and 0.2 m up: pixel (70, 40), and 15 cm
+  // at 2 m is 7.5 pixels, so 8 each side.
+  const std::array<float, 3> head = {0.4f, -0.2f, 2.0f};
+  HeadSummary no_colour = SummarizeHead(picture, head);
+  REQUIRE(no_colour.in_picture);
+  REQUIRE(no_colour.x == 70);
+  REQUIRE(no_colour.y == 40);
+  REQUIRE(no_colour.size == 17);
+  REQUIRE(no_colour.with_colour == 0.0f);
+
+  // Flat grey: no contrast, no sharpness, no saturation.
+  picture.rgba.assign(100 * 100 * 4, 255);
+  for (size_t i = 0; i < 100 * 100; ++i) {
+    picture.rgba[i * 4 + 0] = picture.rgba[i * 4 + 1] =
+        picture.rgba[i * 4 + 2] = 100;
+  }
+  HeadSummary flat = SummarizeHead(picture, head);
+  REQUIRE(flat.with_colour == 1.0f);
+  REQUIRE(flat.brightness == Approx(100.0f).margin(0.01f));
+  REQUIRE(flat.contrast == Approx(0.0f).margin(0.01f));
+  REQUIRE(flat.sharpness == Approx(0.0f).margin(0.01f));
+  REQUIRE(flat.saturation == 0.0f);
+
+  // Black and white columns, red in one: contrast, sharpness, saturation.
+  for (uint32_t y = 0; y < 100; ++y) {
+    for (uint32_t x = 0; x < 100; ++x) {
+      uint8_t* rgba = &picture.rgba[(size_t(y) * 100 + x) * 4];
+      uint8_t v = x % 2 ? 200 : 0;
+      rgba[0] = rgba[1] = rgba[2] = v;
+    }
+  }
+  HeadSummary striped = SummarizeHead(picture, head);
+  REQUIRE(striped.contrast > 90.0f);
+  REQUIRE(striped.sharpness > 90.0f);
+  // Half the pixels lose their colour: half covered.
+  for (size_t i = 0; i < 100 * 100; i += 2) {
+    picture.rgba[i * 4 + 3] = 0;
+  }
+  HeadSummary half = SummarizeHead(picture, head);
+  REQUIRE(half.with_colour == Approx(0.5f).margin(0.05f));
+
+  // Behind the camera or outside the picture: nothing measured.
+  REQUIRE_FALSE(SummarizeHead(picture, {0.0f, 0.0f, -1.0f}).in_picture);
+  REQUIRE_FALSE(SummarizeHead(picture, {5.0f, 0.0f, 1.0f}).in_picture);
 }
 
 }  // namespace xe::hid::motion::test

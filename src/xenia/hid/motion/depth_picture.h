@@ -10,6 +10,7 @@
 #ifndef XENIA_HID_MOTION_DEPTH_PICTURE_H_
 #define XENIA_HID_MOTION_DEPTH_PICTURE_H_
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -35,6 +36,33 @@ struct DepthSummary {
 };
 
 DepthSummary SummarizeDepth(const DepthImage& depth);
+
+// The colour around a player's head, the part of the picture the title's
+// face finder looks at (docs/kinect-pscam.md section 6). Only numbers, so a
+// tester can send them without sending a picture of themselves.
+struct HeadSummary {
+  // False when the head is behind the camera or outside the picture.
+  bool in_picture = false;
+  // The head's pixel in the picture, and the side of the square measured
+  // (about 30 cm at the head's distance).
+  int32_t x = 0, y = 0;
+  uint32_t size = 0;
+  // Share of the square's pixels that have colour, 0 to 1.
+  float with_colour = 0.0f;
+  // Over those pixels: mean luma (0 to 255), its spread (standard
+  // deviation; low means flat), sharpness (mean luma step between
+  // neighbouring pixels; low means blurred) and saturation (mean of max - min
+  // of R, G, B; 0 means grey).
+  float brightness = 0.0f;
+  float contrast = 0.0f;
+  float sharpness = 0.0f;
+  float saturation = 0.0f;
+};
+
+// Measures the square around `head`, a point in the picture's lens space
+// (metres, +x right, +y down, +z forward), through `depth.lens`.
+HeadSummary SummarizeHead(const DepthImage& depth,
+                          const std::array<float, 3>& head);
 
 // The picture as an 8-bit grey Windows bitmap (.bmp), top row first: near
 // is light, far is dark (0.5 m white, 4.5 m and beyond dim grey), no

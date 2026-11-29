@@ -10,6 +10,9 @@
 #include "xenia/hid/motion/depth_picture.h"
 
 #include <algorithm>
+#include <cmath>
+
+#include "xenia/hid/motion/depth_reprojection.h"
 
 namespace xe {
 namespace hid {
@@ -62,6 +65,78 @@ DepthSummary SummarizeDepth(const DepthImage& depth) {
   summary.middle_mm =
       depth.millimetres[size_t(depth.height / 2) * depth.width +
                         depth.width / 2];
+  return summary;
+}
+
+HeadSummary SummarizeHead(const DepthImage& depth,
+                          const std::array<float, 3>& head) {
+  HeadSummary summary;
+  if (!depth.width || !depth.height || !depth.lens.valid() ||
+      head[2] <= 0.1f) {
+    return summary;
+  }
+  auto pixel = RayToPixel(depth.lens, head[0] / head[2], head[1] / head[2]);
+  const int32_t x = int32_t(std::floor(pixel[0]));
+  const int32_t y = int32_t(std::floor(pixel[1]));
+  if (x < 0 || y < 0 || x >= int32_t(depth.width) ||
+      y >= int32_t(depth.height)) {
+    return summary;
+  }
+  summary.in_picture = true;
+  summary.x = x;
+  summary.y = y;
+  const int32_t half = std::max(
+      1, int32_t(std::lround(0.15f * depth.lens.focal_x / head[2])));
+  summary.size = uint32_t(half * 2 + 1);
+  if (!depth.has_colour()) {
+    return summary;
+  }
+  const int32_t left = std::max(0, x - half);
+  const int32_t right = std::min(int32_t(depth.width) - 1, x + half);
+  const int32_t top = std::max(0, y - half);
+  const int32_t bottom = std::min(int32_t(depth.height) - 1, y + half);
+  auto at = [&](int32_t px, int32_t py) {
+    return &depth.rgba[(size_t(py) * depth.width + px) * 4];
+  };
+  auto luma = [](const uint8_t* rgba) {
+    return 0.299f * rgba[0] + 0.587f * rgba[1] + 0.114f * rgba[2];
+  };
+  double sum = 0, sum_squares = 0, saturation = 0, steps = 0;
+  size_t coloured = 0, step_count = 0;
+  for (int32_t py = top; py <= bottom; ++py) {
+    for (int32_t px = left; px <= right; ++px) {
+      const uint8_t* rgba = at(px, py);
+      if (!rgba[3]) {
+        continue;
+      }
+      ++coloured;
+      float l = luma(rgba);
+      sum += l;
+      sum_squares += double(l) * l;
+      saturation += std::max({rgba[0], rgba[1], rgba[2]}) -
+                    std::min({rgba[0], rgba[1], rgba[2]});
+      if (px < right && at(px + 1, py)[3]) {
+        steps += std::abs(luma(at(px + 1, py)) - l);
+        ++step_count;
+      }
+      if (py < bottom && at(px, py + 1)[3]) {
+        steps += std::abs(luma(at(px, py + 1)) - l);
+        ++step_count;
+      }
+    }
+  }
+  const size_t area = size_t(right - left + 1) * size_t(bottom - top + 1);
+  summary.with_colour = float(coloured) / float(area);
+  if (coloured) {
+    double mean = sum / coloured;
+    summary.brightness = float(mean);
+    summary.contrast =
+        float(std::sqrt(std::max(0.0, sum_squares / coloured - mean * mean)));
+    summary.saturation = float(saturation / coloured);
+  }
+  if (step_count) {
+    summary.sharpness = float(steps / step_count);
+  }
   return summary;
 }
 
