@@ -13,6 +13,7 @@
 #include <cstdint>
 
 #include "xenia/base/platform_win.h"
+#include "xenia/hid/motion/kinect_v2_frames.h"
 
 // The few parts of the Kinect for Windows SDK 2.0's COM interface the
 // Kinect v2 backend uses, declared here so that building Xenia needs no SDK.
@@ -184,6 +185,60 @@ struct ICoordinateMapper : public IUnknown {
   GetDepthFrameToCameraSpaceTable(UINT32* entry_count, PointF** entries) = 0;
 };
 
+// A tracked person. GetJoints fills KinectV2Joint records (the SDK's Joint).
+struct IBody : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE GetJoints(UINT capacity,
+                                              KinectV2Joint* joints) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  GetJointOrientations(UINT capacity, void* orientations) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_Engaged(int* result) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  GetExpressionDetectionResults(UINT capacity, int* results) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  GetActivityDetectionResults(UINT capacity, int* results) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  GetAppearanceDetectionResults(UINT capacity, int* results) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_HandLeftState(int* state) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_HandLeftConfidence(int* confidence) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_HandRightState(int* state) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  get_HandRightConfidence(int* confidence) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_ClippedEdges(DWORD* edges) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_TrackingId(UINT64* id) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_IsTracked(BOOLEAN* tracked) = 0;
+};
+
+struct IBodyFrame : public IUnknown {
+  // `bodies` holds kV2BodyCount pointers, null on the first call: the SDK
+  // creates the IBody objects then and refreshes them on later calls. The
+  // caller releases them when done.
+  virtual HRESULT STDMETHODCALLTYPE GetAndRefreshBodyData(UINT capacity,
+                                                          IBody** bodies) = 0;
+};
+
+struct IBodyFrameReader : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE
+  SubscribeFrameArrived(WaitableHandle* handle) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  UnsubscribeFrameArrived(WaitableHandle handle) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  GetFrameArrivedEventData(WaitableHandle handle, IUnknown** event_data) = 0;
+  // Fails (E_PENDING) when no frame has come since the last one.
+  virtual HRESULT STDMETHODCALLTYPE AcquireLatestFrame(IBodyFrame** frame) = 0;
+};
+
+struct IBodyFrameSource : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE
+  SubscribeFrameCaptured(WaitableHandle* handle) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  UnsubscribeFrameCaptured(WaitableHandle handle) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  GetFrameCapturedEventData(WaitableHandle handle, IUnknown** event_data) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_IsActive(BOOLEAN* active) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_BodyCount(INT32* count) = 0;
+  virtual HRESULT STDMETHODCALLTYPE OpenReader(IBodyFrameReader** reader) = 0;
+};
+
 struct IKinectSensor : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE
   SubscribeIsAvailableChanged(WaitableHandle* handle) = 0;
@@ -201,7 +256,8 @@ struct IKinectSensor : public IUnknown {
   get_ColorFrameSource(IColorFrameSource** source) = 0;
   virtual HRESULT STDMETHODCALLTYPE
   get_DepthFrameSource(IDepthFrameSource** source) = 0;
-  virtual HRESULT STDMETHODCALLTYPE get_BodyFrameSource(IUnknown** source) = 0;
+  virtual HRESULT STDMETHODCALLTYPE
+  get_BodyFrameSource(IBodyFrameSource** source) = 0;
   virtual HRESULT STDMETHODCALLTYPE
   get_BodyIndexFrameSource(IUnknown** source) = 0;
   virtual HRESULT STDMETHODCALLTYPE

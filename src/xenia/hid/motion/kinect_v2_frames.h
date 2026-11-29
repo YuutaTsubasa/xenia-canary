@@ -60,6 +60,27 @@ std::vector<uint8_t> KinectV2ColourOnDepth(std::span<const float> points,
                                            uint32_t colour_width,
                                            uint32_t colour_height);
 
+// The SDK tracks up to six people, each with 25 joints.
+constexpr uint32_t kV2BodyCount = 6;
+constexpr uint32_t kV2JointCount = 25;
+
+// One of the SDK's Joint records (IBody::GetJoints), laid out as the SDK
+// lays it out: its JointType, its place in camera space (metres, the same
+// axes as our skeleton space) and its TrackingState (0 not tracked,
+// 1 inferred, 2 tracked).
+struct KinectV2Joint {
+  int32_t type;
+  float x, y, z;
+  int32_t state;
+};
+static_assert(sizeof(KinectV2Joint) == 20);
+
+// A person the SDK tracks, as a Body: its 25 joints mapped onto the v1's 20.
+// The v2's spine base, spine middle and spine at the shoulders stand in for
+// the v1's hip centre, spine and shoulder centre; neck, hand tips and thumbs
+// have no v1 joint. Joints of an unknown type are left out.
+Body KinectV2Body(std::span<const KinectV2Joint> joints, uint64_t tracking_id);
+
 }  // namespace motion
 }  // namespace hid
 }  // namespace xe

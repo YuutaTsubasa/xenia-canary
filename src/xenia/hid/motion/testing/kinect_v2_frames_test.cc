@@ -136,4 +136,32 @@ TEST_CASE("Each depth pixel takes the colour where the mapping points",
   }
 }
 
+TEST_CASE("A Kinect v2 body maps onto the v1's joints",
+          "[motion][kinect_v2]") {
+  std::vector<KinectV2Joint> joints;
+  for (int32_t type = 0; type < int32_t(kV2JointCount); ++type) {
+    joints.push_back({type, 0.01f * type, 0.0f, 2.0f, 2});
+  }
+  joints[3] = {3, 0.1f, 0.5f, 2.2f, 2};    // Head
+  joints[20] = {20, 0.0f, 0.3f, 2.1f, 1};  // SpineShoulder, inferred
+  joints[15].state = 0;                    // FootLeft not tracked
+  joints.push_back({99, 9.0f, 9.0f, 9.0f, 2});  // unknown: left out
+
+  Body body = KinectV2Body(joints, 0x1234567800000042ull);
+  REQUIRE(body.tracking_id == 0x42);
+  auto at = [&](Joint joint) { return body.joints[size_t(joint)]; };
+  auto state = [&](Joint joint) { return body.joint_states[size_t(joint)]; };
+  REQUIRE(at(Joint::kHead)[0] == Approx(0.1f));
+  REQUIRE(at(Joint::kHead)[1] == Approx(0.5f));
+  REQUIRE(at(Joint::kHead)[2] == Approx(2.2f));
+  REQUIRE(state(Joint::kHead) == JointState::kTracked);
+  REQUIRE(at(Joint::kShoulderCenter)[1] == Approx(0.3f));
+  REQUIRE(state(Joint::kShoulderCenter) == JointState::kInferred);
+  REQUIRE(at(Joint::kHipCenter)[0] == Approx(0.0f));       // SpineBase
+  REQUIRE(at(Joint::kSpine)[0] == Approx(0.01f));          // SpineMid
+  REQUIRE(at(Joint::kHandRight)[0] == Approx(0.11f));      // same index
+  REQUIRE(state(Joint::kFootLeft) == JointState::kNotTracked);
+  REQUIRE(at(Joint::kFootRight)[0] == Approx(0.19f));
+}
+
 }  // namespace xe::hid::motion::test

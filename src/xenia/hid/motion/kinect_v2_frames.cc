@@ -63,6 +63,48 @@ std::vector<uint8_t> KinectV2ColourOnDepth(std::span<const float> points,
   return rgba;
 }
 
+Body KinectV2Body(std::span<const KinectV2Joint> joints, uint64_t tracking_id) {
+  // For each SDK JointType, the v1 joint it stands for (-1: none).
+  constexpr int kToV1[kV2JointCount] = {
+      int(Joint::kHipCenter),      // SpineBase
+      int(Joint::kSpine),          // SpineMid
+      -1,                          // Neck
+      int(Joint::kHead),           // Head
+      int(Joint::kShoulderLeft),   // ShoulderLeft
+      int(Joint::kElbowLeft),      // ElbowLeft
+      int(Joint::kWristLeft),      // WristLeft
+      int(Joint::kHandLeft),       // HandLeft
+      int(Joint::kShoulderRight),  // ShoulderRight
+      int(Joint::kElbowRight),     // ElbowRight
+      int(Joint::kWristRight),     // WristRight
+      int(Joint::kHandRight),      // HandRight
+      int(Joint::kHipLeft),        // HipLeft
+      int(Joint::kKneeLeft),       // KneeLeft
+      int(Joint::kAnkleLeft),      // AnkleLeft
+      int(Joint::kFootLeft),       // FootLeft
+      int(Joint::kHipRight),       // HipRight
+      int(Joint::kKneeRight),      // KneeRight
+      int(Joint::kAnkleRight),     // AnkleRight
+      int(Joint::kFootRight),      // FootRight
+      int(Joint::kShoulderCenter),  // SpineShoulder
+      -1, -1, -1, -1,  // HandTipLeft, ThumbLeft, HandTipRight, ThumbRight
+  };
+  Body body;
+  body.tracking_id = uint32_t(tracking_id);
+  for (const auto& joint : joints) {
+    if (joint.type < 0 || joint.type >= int32_t(kV2JointCount) ||
+        kToV1[joint.type] < 0) {
+      continue;
+    }
+    size_t to = size_t(kToV1[joint.type]);
+    body.joints[to] = {joint.x, joint.y, joint.z};
+    body.joint_states[to] = joint.state >= 2   ? JointState::kTracked
+                            : joint.state == 1 ? JointState::kInferred
+                                               : JointState::kNotTracked;
+  }
+  return body;
+}
+
 }  // namespace motion
 }  // namespace hid
 }  // namespace xe
