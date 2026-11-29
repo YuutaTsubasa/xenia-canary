@@ -30,8 +30,10 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 // A sensor takes a second or two after Open to report itself available and
-// send its calibration; past this, Open gives up.
-constexpr auto kStartTimeout = std::chrono::seconds(5);
+// send its calibration, longer when the Kinect service is still letting go
+// of the sensor after another program (or the last game) closed it; past
+// this, Open gives up.
+constexpr auto kStartTimeout = std::chrono::seconds(15);
 // How often the capture thread looks for a new frame (the sensor sends one
 // every 33 ms) and, while waiting for the sensor, for it to be ready.
 constexpr auto kFramePollInterval = std::chrono::milliseconds(4);
@@ -73,7 +75,7 @@ bool KinectV2Device::Open() {
     std::lock_guard<std::mutex> guard(lock_);
     if (status_.state == MotionDeviceState::kNotFound) {
       status_.reason =
-          "No Kinect v2 became ready within 5 seconds (is it plugged in, "
+          "No Kinect v2 became ready within 15 seconds (is it plugged in, "
           "with its power supply on?)";
     }
   }
@@ -94,6 +96,8 @@ void KinectV2Device::Close() {
 MotionCapabilities KinectV2Device::capabilities() const {
   MotionCapabilities capabilities;
   capabilities.depth = true;
+  capabilities.bodies = true;
+  capabilities.max_bodies = kV2BodyCount;
   return capabilities;
 }
 
@@ -175,6 +179,18 @@ void KinectV2Device::CaptureMain() {
              colour_height);
     }
 
+    // Body tracking is optional too. The bodies only feed the log's head
+    // reports; titles track the player in the depth picture themselves.
+    ComPtr<kinect20::IBodyFrameSource> body_source;
+    ComPtr<kinect20::IBodyFrameReader> body_reader;
+    if (FAILED(sensor->get_BodyFrameSource(&body_source)) ||
+        FAILED(body_source->OpenReader(&body_reader))) {
+      XELOGW("Motion capture: the Kinect v2's body tracking would not start");
+      body_reader.Reset();
+    }
+    kinect20::IBody* body_objects[kV2BodyCount] = {};
+    std::vector<Body> bodies;
+
     std::vector<uint16_t> depth(size_t(width) * height);
     std::vector<uint8_t> colour;  // the newest colour picture, R G B A
     std::vector<float> colour_points(size_t(width) * height * 2);
@@ -240,6 +256,26 @@ void KinectV2Device::CaptureMain() {
         std::this_thread::sleep_for(kFramePollInterval);
         continue;
       }
+      if (body_reader) {
+        // Body frames come with the depth frames; keep the newest people.
+        ComPtr<kinect20::IBodyFrame> body_frame;
+        if (SUCCEEDED(body_reader->AcquireLatestFrame(&body_frame)) &&
+            body_frame &&
+            SUCCEEDED(body_frame->GetAndRefreshBodyData(kV2BodyCount,
+                                                        body_objects))) {
+          bodies.clear();
+          for (auto* body : body_objects) {
+            BOOLEAN tracked = FALSE;
+            UINT64 id = 0;
+            KinectV2Joint joints[kV2JointCount] = {};
+            if (body && SUCCEEDED(body->get_IsTracked(&tracked)) && tracked &&
+                SUCCEEDED(body->GetJoints(kV2JointCount, joints)) &&
+                SUCCEEDED(body->get_TrackingId(&id))) {
+              bodies.push_back(KinectV2Body(joints, id));
+            }
+          }
+        }
+      }
       std::vector<uint8_t> depth_colour;
       if (!colour.empty() &&
           SUCCEEDED(mapper->MapDepthFrameToColorSpace(
@@ -264,6 +300,12 @@ void KinectV2Device::CaptureMain() {
       newest_.depth.rgba = std::move(depth_colour);
       if (newest_.depth.rays.size() != rays.size()) {
         newest_.depth.rays = rays;
+      }
+      newest_.bodies = bodies;
+    }
+    for (auto* body : body_objects) {
+      if (body) {
+        body->Release();
       }
     }
     sensor->Close();
