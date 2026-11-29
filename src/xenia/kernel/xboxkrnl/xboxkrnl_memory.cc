@@ -134,10 +134,19 @@ dword_result_t NtAllocateVirtualMemory_entry(lpdword_t base_addr_ptr,
 
   // Round the base address down to the nearest page boundary.
   uint32_t adjusted_base = *base_addr_ptr - (*base_addr_ptr % page_size);
-  // For some reason, some games pass in negative sizes.
-  uint32_t adjusted_size = int32_t(*region_size_ptr) < 0
-                               ? -int32_t(region_size_ptr.value())
-                               : region_size_ptr.value();
+  // The size is unsigned, as on the console. A huge size (top bit set) is
+  // not a negative one to flip: it can never fit, and the allocation must
+  // fail so the title sees it. Your Shape: Fitness Evolved (Japan) asks for
+  // about 4 GB when it reads a PC shader as an Xbox 360 one, and skips that
+  // shader when the allocation fails; flipping the size gave it 16 MB to
+  // copy 4 GB into.
+  uint32_t adjusted_size = region_size_ptr.value();
+  if (int32_t(adjusted_size) < 0) {
+    XELOGW("NtAllocateVirtualMemory: {:08X} bytes asked for, more than any "
+           "heap holds; failing",
+           adjusted_size);
+    return X_STATUS_NO_MEMORY;
+  }
 
   // The size is in pages, while an allocation without a base starts on a
   // 64 KB boundary whatever its page size.
