@@ -192,7 +192,8 @@ void KinectV2Device::CaptureMain() {
     std::vector<Body> bodies;
 
     std::vector<uint16_t> depth(size_t(width) * height);
-    std::vector<uint8_t> colour;  // the newest colour picture, R G B A
+    // The newest colour picture. Frames share it rather than copy it.
+    std::shared_ptr<ColourImage> colour;
     std::vector<float> colour_points(size_t(width) * height * 2);
     bool colour_logged = false;
     std::vector<float> rays;
@@ -240,11 +241,16 @@ void KinectV2Device::CaptureMain() {
         ComPtr<kinect20::IColorFrame> colour_frame;
         if (SUCCEEDED(colour_reader->AcquireLatestFrame(&colour_frame)) &&
             colour_frame) {
-          colour.resize(size_t(colour_width) * colour_height * 4);
-          if (FAILED(colour_frame->CopyConvertedFrameDataToArray(
-                  UINT(colour.size()), colour.data(),
+          auto picture = std::make_shared<ColourImage>();
+          picture->width = uint32_t(colour_width);
+          picture->height = uint32_t(colour_height);
+          picture->rgba.resize(size_t(colour_width) * colour_height * 4);
+          if (SUCCEEDED(colour_frame->CopyConvertedFrameDataToArray(
+                  UINT(picture->rgba.size()), picture->rgba.data(),
                   kinect20::ColorImageFormat::kRgba))) {
-            colour.clear();
+            colour = std::move(picture);
+          } else {
+            colour.reset();
           }
         }
       }
@@ -277,14 +283,14 @@ void KinectV2Device::CaptureMain() {
         }
       }
       std::vector<uint8_t> depth_colour;
-      if (!colour.empty() &&
-          SUCCEEDED(mapper->MapDepthFrameToColorSpace(
-              UINT(depth.size()), depth.data(), UINT(depth.size()),
-              reinterpret_cast<kinect20::ColorSpacePoint*>(
-                  colour_points.data())))) {
-        depth_colour = KinectV2ColourOnDepth(colour_points, colour,
-                                             uint32_t(colour_width),
-                                             uint32_t(colour_height));
+      const bool mapped =
+          colour && SUCCEEDED(mapper->MapDepthFrameToColorSpace(
+                        UINT(depth.size()), depth.data(), UINT(depth.size()),
+                        reinterpret_cast<kinect20::ColorSpacePoint*>(
+                            colour_points.data())));
+      if (mapped) {
+        depth_colour = KinectV2ColourOnDepth(colour_points, colour->rgba,
+                                             colour->width, colour->height);
         if (!colour_logged) {
           colour_logged = true;
           XELOGI("Motion capture: Kinect v2 depth frames now carry colour");
@@ -298,6 +304,15 @@ void KinectV2Device::CaptureMain() {
       newest_.depth.lens = {};  // the rays say where each pixel looks
       newest_.depth.millimetres = depth;
       newest_.depth.rgba = std::move(depth_colour);
+      // The whole colour picture too, so the game's 640x480 picture gets the
+      // colour camera's detail rather than the depth grid's.
+      if (mapped) {
+        newest_.depth.colour_image = colour;
+        newest_.depth.colour_points = colour_points;
+      } else {
+        newest_.depth.colour_image.reset();
+        newest_.depth.colour_points.clear();
+      }
       if (newest_.depth.rays.size() != rays.size()) {
         newest_.depth.rays = rays;
       }

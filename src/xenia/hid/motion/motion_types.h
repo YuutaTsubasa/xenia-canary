@@ -13,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,16 @@ struct DepthToColour {
   std::array<float, 3> translation = {0, 0, 0};
 };
 
+// A colour image: 8-bit R, G, B, A per pixel, rows packed top to bottom.
+struct ColourImage {
+  uint32_t width = 0;
+  uint32_t height = 0;
+  CameraIntrinsics lens;
+  std::vector<uint8_t> rgba;
+
+  bool empty() const { return rgba.empty(); }
+};
+
 // A depth image: one 16-bit distance along the camera's z axis per pixel, in
 // millimetres, rows packed top to bottom. 0 means no reading.
 struct DepthImage {
@@ -67,19 +78,23 @@ struct DepthImage {
   // (the Kinect v2 SDK's depth-to-colour mapping) fills it. A = 0 means
   // the colour camera did not see that point.
   std::vector<uint8_t> rgba;
+  // Optional, finer colour than `rgba`: the whole colour picture, and for
+  // each pixel two floats, X and Y, the place in it where the colour camera
+  // saw that pixel's point (pixel (0, 0)'s centre at (0, 0); not finite
+  // where it has none). One depth pixel covers several colour pixels, so a
+  // reprojection into a camera finer than the depth one reads each of its
+  // pixels' colour here instead of repeating the depth pixel's.
+  std::shared_ptr<const ColourImage> colour_image;
+  std::vector<float> colour_points;
 
   bool empty() const { return millimetres.empty(); }
   bool has_colour() const { return rgba.size() == millimetres.size() * 4; }
-};
-
-// A colour image: 8-bit R, G, B, A per pixel, rows packed top to bottom.
-struct ColourImage {
-  uint32_t width = 0;
-  uint32_t height = 0;
-  CameraIntrinsics lens;
-  std::vector<uint8_t> rgba;
-
-  bool empty() const { return rgba.empty(); }
+  bool has_fine_colour() const {
+    return has_colour() && colour_image &&
+           colour_image->rgba.size() ==
+               size_t(colour_image->width) * colour_image->height * 4 &&
+           colour_points.size() == millimetres.size() * 2;
+  }
 };
 
 // The 20 joints of an Xbox 360 / Kinect for Windows v1 skeleton, in the

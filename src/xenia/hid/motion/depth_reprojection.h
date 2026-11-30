@@ -57,6 +57,8 @@ std::array<float, 2> RayToPixel(const CameraIntrinsics& lens, float x, float y);
 // target pixels as its size there needs (up to 3x3), so a coarser source
 // does not leave a grid of holes. If `source` has colour, the target does
 // too: each pixel the colour of the point that won it (A = 0 where none).
+// If it has finer colour (DepthImage::has_fine_colour), each target pixel a
+// point covers reads its own spot of the colour picture instead.
 DepthImage ReprojectDepth(const DepthImage& source,
                           const CameraIntrinsics& target_lens,
                           uint32_t target_width, uint32_t target_height,
