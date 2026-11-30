@@ -89,7 +89,9 @@ MotionCaptureSystem::CreateDevices() {
   bool any = kind_ == MotionDeviceKind::kAuto;
 #if XE_PLATFORM_WIN32
   if (any || kind_ == MotionDeviceKind::kKinectV2) {
-    devices.push_back(std::make_unique<KinectV2Device>());
+    // Chosen by name, it is the only device: wait for it however long.
+    devices.push_back(
+        std::make_unique<KinectV2Device>(kind_ == MotionDeviceKind::kKinectV2));
   }
 #endif
   if (any || kind_ == MotionDeviceKind::kWebcam) {
@@ -114,7 +116,9 @@ bool MotionCaptureSystem::Acquire() {
       open_ = device->Open();
       MotionStatus status = device->status();
       XELOGI("Motion capture: {} {}{}{}", device->name(),
-             open_ ? "running" : "not running",
+             !open_ ? "not running"
+             : status.state == MotionDeviceState::kRunning ? "running"
+                                                           : "waiting",
              status.reason.empty() ? "" : ": ", status.reason);
       device_ = std::move(device);
       if (open_) {
