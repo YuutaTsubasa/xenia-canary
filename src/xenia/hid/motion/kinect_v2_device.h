@@ -29,11 +29,16 @@ namespace motion {
 // thread, so the runtime's COM objects never meet the emulator's threads.
 class KinectV2Device final : public MotionDevice {
  public:
-  KinectV2Device();
+  // `keep_waiting`: when no sensor is ready at Open, keep waiting for one
+  // rather than give up (motion_device = kinect_v2, where nothing else
+  // would be tried instead).
+  explicit KinectV2Device(bool keep_waiting = false);
   ~KinectV2Device() override;
 
   const char* name() const override { return "Kinect v2"; }
   // Loads the runtime and waits a few seconds for a sensor to be ready.
+  // With `keep_waiting`, it then succeeds anyway, and frames start whenever
+  // the sensor is ready.
   bool Open() override;
   void Close() override;
 
@@ -45,6 +50,7 @@ class KinectV2Device final : public MotionDevice {
   void CaptureMain();
   void SetStatus(MotionDeviceState state, std::string reason);
 
+  const bool keep_waiting_;
   void* library_ = nullptr;  // Kinect20.dll
   std::thread thread_;
   std::atomic<bool> stopping_ = false;

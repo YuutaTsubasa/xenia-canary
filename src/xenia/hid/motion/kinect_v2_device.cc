@@ -41,7 +41,8 @@ constexpr auto kWaitPollInterval = std::chrono::milliseconds(50);
 
 }  // namespace
 
-KinectV2Device::KinectV2Device() = default;
+KinectV2Device::KinectV2Device(bool keep_waiting)
+    : keep_waiting_(keep_waiting) {}
 
 KinectV2Device::~KinectV2Device() { Close(); }
 
@@ -69,6 +70,16 @@ bool KinectV2Device::Open() {
              status_.state == MotionDeviceState::kFailed;
     });
     running = status_.state == MotionDeviceState::kRunning;
+    if (!running && keep_waiting_ &&
+        status_.state == MotionDeviceState::kNotFound) {
+      // The runtime works but the sensor is not ready yet: most often the
+      // Kinect service still letting go of it after the last game. Nothing
+      // else would be tried, so keep the capture thread waiting for it.
+      status_.reason =
+          "No Kinect v2 became ready within 15 seconds; Xenia keeps waiting "
+          "for it and starts using it as soon as it is ready";
+      return true;
+    }
   }
   if (!running) {
     Close();
@@ -199,11 +210,13 @@ void KinectV2Device::CaptureMain() {
     std::vector<float> rays;
     uint64_t frame_number = 0;
     bool running = false;
+    const auto started = std::chrono::steady_clock::now();
     while (!stopping_) {
       BOOLEAN available = FALSE;
       if (FAILED(sensor->get_IsAvailable(&available)) || !available) {
         if (running) {
           running = false;
+          XELOGW("Motion capture: the Kinect v2 was unplugged or stopped");
           SetStatus(MotionDeviceState::kNotFound,
                     "The Kinect v2 was unplugged or stopped");
         }
@@ -232,6 +245,10 @@ void KinectV2Device::CaptureMain() {
       }
       if (!running) {
         running = true;
+        XELOGI("Motion capture: the Kinect v2 is ready, {} s after start",
+               std::chrono::duration_cast<std::chrono::seconds>(
+                   std::chrono::steady_clock::now() - started)
+                   .count());
         SetStatus(MotionDeviceState::kRunning, "");
       }
 
