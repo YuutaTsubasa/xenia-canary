@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace xe {
@@ -33,6 +34,79 @@ std::array<float, 2> Distort(const CameraIntrinsics& lens, float x, float y) {
 bool HasDistortion(const CameraIntrinsics& lens) {
   return lens.k1 != 0.0f || lens.k2 != 0.0f || lens.k3 != 0.0f ||
          lens.p1 != 0.0f || lens.p2 != 0.0f;
+}
+
+// The colour at (x, y) in `image`, pixel (0, 0)'s centre at (0, 0), mixed
+// from the four pixels around it. False outside the image.
+bool SampleColour(const ColourImage& image, float x, float y, uint8_t* out) {
+  // Written so that NaN fails too.
+  if (!(x >= 0.0f && y >= 0.0f && x <= float(image.width - 1) &&
+        y <= float(image.height - 1))) {
+    return false;
+  }
+  uint32_t x0 = uint32_t(x), y0 = uint32_t(y);
+  uint32_t x1 = std::min(x0 + 1, image.width - 1);
+  uint32_t y1 = std::min(y0 + 1, image.height - 1);
+  float ax = x - float(x0), ay = y - float(y0);
+  auto at = [&](uint32_t px, uint32_t py) {
+    return &image.rgba[(size_t(py) * image.width + px) * 4];
+  };
+  const uint8_t *p00 = at(x0, y0), *p10 = at(x1, y0), *p01 = at(x0, y1),
+                *p11 = at(x1, y1);
+  for (int c = 0; c < 3; ++c) {
+    float top = p00[c] + (p10[c] - p00[c]) * ax;
+    float bottom = p01[c] + (p11[c] - p01[c]) * ax;
+    out[c] = uint8_t(std::clamp(top + (bottom - top) * ay + 0.5f, 0.0f, 255.0f));
+  }
+  out[3] = 255;
+  return true;
+}
+
+// The colour at (fx, fy) in `source`'s pixel grid (pixel centres at whole
+// numbers), a place on the surface of source pixel (sx, sy). Where that
+// place is in the colour picture is mixed from the neighbouring pixels'
+// places, leaving out neighbours on another surface (a depth step), so an
+// edge does not pick up the background's colour. False when it has none.
+bool FineColour(const DepthImage& source, uint32_t sx, uint32_t sy, float fx,
+                float fy, uint8_t* out) {
+  const size_t index = size_t(sy) * source.width + sx;
+  const int mm = source.millimetres[index];
+  const int tolerance = std::max(30, mm / 32);
+  // Stay within one pixel of the point's own.
+  fx = std::clamp(fx, float(sx) - 1.0f, float(sx) + 1.0f);
+  fy = std::clamp(fy, float(sy) - 1.0f, float(sy) + 1.0f);
+  int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+  float ax = fx - float(x0), ay = fy - float(y0);
+  float weight_sum = 0.0f, place_x = 0.0f, place_y = 0.0f;
+  for (int j = 0; j < 2; ++j) {
+    for (int i = 0; i < 2; ++i) {
+      int px = x0 + i, py = y0 + j;
+      float weight = (i ? ax : 1.0f - ax) * (j ? ay : 1.0f - ay);
+      if (weight <= 0.0f || px < 0 || py < 0 || px >= int(source.width) ||
+          py >= int(source.height)) {
+        continue;
+      }
+      size_t n = size_t(py) * source.width + px;
+      int n_mm = source.millimetres[n];
+      float cx = source.colour_points[n * 2];
+      float cy = source.colour_points[n * 2 + 1];
+      if (!n_mm || std::abs(n_mm - mm) > tolerance || !std::isfinite(cx) ||
+          !std::isfinite(cy)) {
+        continue;
+      }
+      weight_sum += weight;
+      place_x += weight * cx;
+      place_y += weight * cy;
+    }
+  }
+  if (weight_sum < 1e-3f) {
+    place_x = source.colour_points[index * 2];
+    place_y = source.colour_points[index * 2 + 1];
+  } else {
+    place_x /= weight_sum;
+    place_y /= weight_sum;
+  }
+  return SampleColour(*source.colour_image, place_x, place_y, out);
 }
 
 }  // namespace
@@ -84,6 +158,7 @@ DepthImage ReprojectDepth(const DepthImage& source,
   // The colour goes with the depth: a target pixel takes the colour of the
   // point that won it.
   const bool with_colour = source.has_colour();
+  const bool with_fine_colour = source.has_fine_colour();
   if (with_colour) {
     target.rgba.assign(target.millimetres.size() * 4, 0);
   }
@@ -168,8 +243,16 @@ DepthImage ReprojectDepth(const DepthImage& source,
           if (!cell || out_mm < cell) {
             cell = uint16_t(out_mm);  // the nearest point wins
             if (with_colour) {
-              std::memcpy(&target.rgba[cell_index * 4],
-                          &source.rgba[index * 4], 4);
+              // With finer colour, each target pixel of the footprint reads
+              // its own spot: its offset from (u, v), in source pixels. The
+              // target's axes run the source's way (only a tilt between).
+              uint8_t* to = &target.rgba[cell_index * 4];
+              float step = span > 0.0f && std::isfinite(span) ? span : 1.0f;
+              if (!with_fine_colour ||
+                  !FineColour(source, sx, sy, sx + (tx + 0.5f - u) / step,
+                              sy + (ty + 0.5f - v) / step, to)) {
+                std::memcpy(to, &source.rgba[index * 4], 4);
+              }
             }
           }
         }

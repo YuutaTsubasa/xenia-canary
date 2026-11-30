@@ -7,9 +7,12 @@
  ******************************************************************************
  */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <memory>
 
 #include "xenia/hid/motion/depth_reprojection.h"
 #include "xenia/hid/motion/virtual_kinect_v1.h"
@@ -137,6 +140,61 @@ TEST_CASE("Colour goes with the point that wins a pixel",
 
   // Without colour in, none comes out.
   REQUIRE_FALSE(ReprojectToV1Depth(DrawScene(2000)).has_colour());
+}
+
+TEST_CASE("Finer colour gives each target pixel its own spot",
+          "[motion][depth_reprojection]") {
+  // A wall seen by the wide camera, and a colour picture four times as
+  // fine as the depth, lined up with it: depth pixel x covers colour pixels
+  // 4x to 4x + 3. The colour's red rises one step per colour pixel.
+  DepthImage wall = DrawScene(2000);
+  auto picture = std::make_shared<ColourImage>();
+  picture->width = 512 * 4;
+  picture->height = 424 * 4;
+  picture->rgba.assign(size_t(picture->width) * picture->height * 4, 0);
+  for (uint32_t y = 0; y < picture->height; ++y) {
+    for (uint32_t x = 0; x < picture->width; ++x) {
+      uint8_t* p = &picture->rgba[(size_t(y) * picture->width + x) * 4];
+      p[0] = uint8_t(std::clamp(int(x) - 970, 0, 255));
+      p[3] = 255;
+    }
+  }
+  wall.colour_points.resize(wall.millimetres.size() * 2);
+  wall.rgba.resize(wall.millimetres.size() * 4);
+  for (uint32_t y = 0; y < 424; ++y) {
+    for (uint32_t x = 0; x < 512; ++x) {
+      size_t i = size_t(y) * 512 + x;
+      float cx = 4.0f * x + 1.5f, cy = 4.0f * y + 1.5f;
+      wall.colour_points[i * 2] = cx;
+      wall.colour_points[i * 2 + 1] = cy;
+      std::memcpy(&wall.rgba[i * 4],
+                  &picture->rgba[(size_t(cy) * picture->width + size_t(cx)) *
+                                 4],
+                  4);
+    }
+  }
+  DepthImage coarse = ReprojectToV1Depth(wall);
+  wall.colour_image = picture;
+  REQUIRE(wall.has_fine_colour());
+  DepthImage fine = ReprojectToV1Depth(wall);
+
+  // Where each v1 pixel on the middle row looks, in the colour picture.
+  CameraIntrinsics v1 = V1DepthLens();
+  auto expected_red = [&](uint32_t x) {
+    float ray = (x + 0.5f - v1.centre_x) / v1.focal_x;
+    float depth_x = ray * WideLens().focal_x + WideLens().centre_x - 0.5f;
+    return 4.0f * depth_x + 1.5f - 970.0f;
+  };
+  auto worst = [&](const DepthImage& image) {
+    float error = 0.0f;
+    for (uint32_t x = 300; x < 398; ++x) {
+      float red = image.rgba[(size_t(240) * image.width + x) * 4];
+      error = std::max(error, std::abs(red - expected_red(x)));
+    }
+    return error;
+  };
+  REQUIRE(worst(fine) <= 1.5f);
+  REQUIRE(worst(coarse) > worst(fine));
 }
 
 TEST_CASE("Points behind the target camera are dropped",
