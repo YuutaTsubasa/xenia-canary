@@ -66,6 +66,7 @@ class KinectCamera {
   X_STATUS ReplyDepthTable(xe::be<uint32_t>* words);
   X_STATUS ReplyTiming(xe::be<uint32_t>* words);
   X_STATUS ReplyCalibration(xe::be<uint32_t>* words);
+  X_STATUS ReplyColourSettings(xe::be<uint32_t>* words);
   X_STATUS QueueFrameRead(uint32_t block, xe::be<uint32_t>* words);
 
   // The worker: completes queued frame reads with the newest frames, and
@@ -110,6 +111,17 @@ class KinectCamera {
   uint32_t frame_number_ = 0;
   // Worker-only: the number given to the newest colour settings (code 35).
   uint8_t settings_number_ = 0;
+  // The exposure and gains the newest colour settings put in force, both
+  // 16.16 as in the settings: exposure in milliseconds, gains 6, 7 and 8
+  // where 0x10000 is 1.0. The defaults are what the virtual camera reports
+  // after automatic exposure: one frame time and every gain 1.0, so the
+  // device's own picture is the picture at these settings. Under lock_:
+  // code 36 reads them on the title's thread.
+  struct ColourExposure {
+    uint32_t milliseconds = 0x00215555;  // 33.333 ms
+    std::array<uint32_t, 3> gains = {0x10000, 0x10000, 0x10000};
+  };
+  ColourExposure exposure_;
 
   // For the log, so a tester's xenia.log shows how far a title got with the
   // camera: each request code is logged the first time it comes (under
