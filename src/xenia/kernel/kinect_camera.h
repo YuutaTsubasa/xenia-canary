@@ -120,8 +120,17 @@ class KinectCamera {
   struct ColourExposure {
     uint32_t milliseconds = 0x00215555;  // 33.333 ms
     std::array<uint32_t, 3> gains = {0x10000, 0x10000, 0x10000};
+    // How bright the picture is against the device's own: in proportion to
+    // exposure times gain 7, the master gain, as the title expects. Gains 6
+    // and 8 only add white balance to it.
+    float brightness() const {
+      float value = float(milliseconds) / float(ColourExposure().milliseconds) *
+                    float(gains[1]) / 65536.0f;
+      return value < 1.0f / 64 ? 1.0f / 64 : value > 64.0f ? 64.0f : value;
+    }
   };
   ColourExposure exposure_;
+  uint32_t exposure_logs_ = 0;
 
   // For the log, so a tester's xenia.log shows how far a title got with the
   // camera: each request code is logged the first time it comes (under
