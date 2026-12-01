@@ -65,6 +65,7 @@ enum PsCamRequest : uint32_t {
   kRequestStart = 27,
   kRequestUnknown33 = 33,
   kRequestColourSettings = 35,
+  kRequestGetColourSettings = 36,
 };
 
 // The device state code 0 reports at block+4 (§3).
@@ -88,6 +89,21 @@ constexpr size_t kReadInfo = 10;
 constexpr size_t kSettingsCallback = 5;
 constexpr size_t kSettingsNumber = 6;
 constexpr size_t kColourSettingsByte = 44;
+// The 92-byte colour settings in a code 35 or 36 block start at +28
+// (docs/kinect-pscam.md section 14.8). As word indices into the block:
+// +28 flags, whose low 4 bits say which of exposure (1) and gains 6, 7
+// and 8 (2, 4, 8) are set; +52 automatic exposure (1 = on); +76, +80, +84
+// the three gains, 16.16 (0x10000 = 1.0); +88 the exposure in
+// milliseconds, 16.16; +92 the mains frequency the exposure steps follow.
+constexpr size_t kSettingsFlags = 7;
+constexpr size_t kSettingsAutoExposure = 13;
+constexpr size_t kSettingsGains = 19;  // three words
+constexpr size_t kSettingsExposure = 22;
+constexpr size_t kSettingsMains = 23;
+constexpr uint32_t kSettingsKnownMask = 0xF;
+constexpr uint32_t kSettingsExposureFlag = 1;
+// 60 Hz mains: the library's default exposure steps.
+constexpr uint32_t kMainsHertz = 60;
 enum PsCamStream : uint32_t {
   kStreamColour = 2,
   kStreamDepth = 4,
@@ -124,6 +140,8 @@ const char* RequestName(uint32_t request) {
       return "unknown 33";
     case kRequestColourSettings:
       return "colour settings";
+    case kRequestGetColourSettings:
+      return "get colour settings";
     default:
       return "not handled";
   }
@@ -260,6 +278,8 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
       wake_.notify_all();
       return X_STATUS_PENDING;
     }
+    case kRequestGetColourSettings:
+      return ReplyColourSettings(words);
     case kRequestUnknown33:
       // Its meaning is unknown and the title ignores the result.
       return X_STATUS_SUCCESS;
@@ -271,6 +291,25 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
       XELOGW("PsCamDeviceRequest: request code {} not handled yet", request);
       return X_STATUS_NOT_IMPLEMENTED;
   }
+}
+
+// Code 36 (section 14.8): the exposure and gains in force. The title's
+// identity code lets the camera find its own exposure for 2 s, switches it
+// to manual and asks this to learn where it stopped, then changes exposure
+// and gain itself with code 35 until the face is as bright as it wants
+// (CompleteSettings). Answered at once: the title sends it with no
+// callback and reads the block when the request returns.
+X_STATUS KinectCamera::ReplyColourSettings(xe::be<uint32_t>* words) {
+  std::lock_guard<std::mutex> guard(lock_);
+  words[kSettingsFlags] =
+      (uint32_t(words[kSettingsFlags]) & ~kSettingsKnownMask) |
+      kSettingsKnownMask;
+  for (size_t i = 0; i < exposure_.gains.size(); ++i) {
+    words[kSettingsGains + i] = exposure_.gains[i];
+  }
+  words[kSettingsExposure] = exposure_.milliseconds;
+  words[kSettingsMains] = kMainsHertz;
+  return X_STATUS_SUCCESS;
 }
 
 // Code 24 (§2, §11): +8 points at a u16 table of +12 entries, raw depth
@@ -690,6 +729,27 @@ void KinectCamera::CompleteSettings(uint32_t block) {
       kernel_state_->memory()->TranslateVirtual<xe::be<uint32_t>*>(block);
   settings_number_ = uint8_t(settings_number_ + 1);
   words[kSettingsNumber] = settings_number_;
+  // The exposure and gains these settings ask for. With automatic exposure
+  // on, the camera keeps its own (the device's picture as it comes), so
+  // code 36 reports the defaults; otherwise each value the flags mark as
+  // set replaces the one in force, as a camera keeps a register.
+  {
+    std::lock_guard<std::mutex> guard(lock_);
+    const uint32_t flags = words[kSettingsFlags];
+    if (words[kSettingsAutoExposure]) {
+      exposure_ = ColourExposure();
+    } else {
+      if ((flags & kSettingsExposureFlag) && words[kSettingsExposure]) {
+        exposure_.milliseconds = words[kSettingsExposure];
+      }
+      for (size_t i = 0; i < exposure_.gains.size(); ++i) {
+        if ((flags & (kSettingsExposureFlag << (i + 1))) &&
+            words[kSettingsGains + i]) {
+          exposure_.gains[i] = words[kSettingsGains + i];
+        }
+      }
+    }
+  }
   if (!settings_logged_) {
     settings_logged_ = true;
     XELOGI("Kinect camera: took the title's first colour settings");

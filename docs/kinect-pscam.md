@@ -820,7 +820,7 @@ All go to app 0xFE, with a 24-byte argument block. Each wrapper fills the block:
 | 0x2A008 | `sub_82A704E0` | xuid, qword* id, buffer, u32* size | read biometric data for a user; `id == 0x80000000` means none. Only asked when `XamUserNuiGetEnrollmentIndex` fails for that user (`sub_82773E28`) |
 | 0x2A009 | `sub_82A70490` | qword | unknown |
 | 0x2C009 | `sub_82A703C0` | callback pointer | registers the identity callback (below); XMsgInProcessCall |
-| 0x2C00C | `sub_82A703F8` | mode, qword, buffer, size, out, u32* outsize | a XAM-side transform of a buffer: mode 2 with a name such as "NuiV1FaceHiRes" while loading face models; mode 0/1 to unpack stored blobs |
+| 0x2C00C | `sub_82A703F8` | mode, qword, buffer, size, out, u32* outsize | a XAM-side transform of a buffer: mode 2 with a name such as "NuiV1FaceHiRes" to read a line of text settings (section 14.8; not face models, and built-in defaults are used when it fails); mode 0/1 to unpack stored blobs |
 
 Every message here is async (XMsgStartIORequest), except 0x2C009 and 0x2C00C. All of them fail in Xenia, and the library treats that as "nothing stored". That is not what blocks the titles.
 
@@ -904,6 +904,20 @@ The identity code also asks XAM for what the console already learned of a player
 * `XamCacheOpenFile(record)` (`sub_82776980`), one record of 584 bytes per cached file: 0 = opened; otherwise it clears the record's handle (+16). Then `XamCacheReset(24)` and `XamCacheCloseFile(record, 0)` for each record still holding a handle.
 
 A missing export returns without setting r3, so the title reads whatever r3 held (its own first argument) as the result. For the cache that looks like failure; for the biometric read it can look like success, and then the title uses a buffer nothing was read into. Fruit Ninja Kinect's identity thread crashed (host access violation) right after these calls (test build 9). Xenia now answers: read → 2 (not found), write → 0 (accepted, not kept), open → 2, reset and close → 0 (log row 57).
+
+### 8. What a face sample needs: the colour camera's exposure loop [seen unless marked]
+
+Fourth tracing pass (2026-12-01), after test build 16 (#421): the title gets the full-resolution colour picture, the head area is normal (brightness about 125, contrast 55), and the enroll job still ends with hr 0, entry -5, and word 4 = 0 (no reason kept). I = `*(0x82B5FCB4)`.
+
+* **The time limit is 9 s.** `sub_82772A48` returns word +4 of a "pan" setting (TitlePan, or GuidePan with flags bit 0x40000000), read as text through 0x2C00C; when that fails the built-in "45,90,30,..." is used, x100: enroll 9000 ms, identify 4500 ms. Wall-clock (`sub_824D1B98`, the KeTimeStampBundle tick count) from when the 0x2C006 request was made.
+* **The enroller needs 20 head samples and 1 colour sample** (`sub_8277EA60`; "NuiV1FaceSample" 70,1,8,20,-1.5 and "ColorSample" 0,1,1). Enroll runs the face phase on 9 passes of every 12 ("033333333133"), so about 27 good passes in 9 s.
+* **The NuiV1Face\* names are text settings** read with sscanf (`sub_8277AFE8`, `sub_8277C8D8`, `sub_8277BF18`), not face models; their built-in defaults are in .rdata, so 0x2C00C failing loses nothing.
+* **A sample is only taken when the face is found and the exposure has settled, in the same pass** (`sub_82774070`, 0x82774304..0x82774344: the detector `sub_827805A0`, and `sub_82779F18` → `sub_82781DE8` returning 0). Not settled sets no reason bit while the exposure is within the camera's range, so the job times out silently: word 4 = 0.
+* **The exposure loop.** For the identity slot (settings working copy G+2100, last sent G+2192), `sub_8277A770` turns automatic exposure on (settings +24 = 1), sends code 35, sleeps 2000 ms, then turns it off. With it off, the flags' low 4 bits are cleared, so the next read asks the camera with **code 36** where automatic exposure stopped (`sub_827783B8` copies the reply's +76/+80/+84/+88 into settings +48/+52/+56/+60 and its +28 low 4 bits into the flags; `sub_827784E8` reads +92: 50 picks the 50 Hz exposure steps, anything else 60 Hz). From then on it measures the face's grey (0..255) and drives it towards **53**: new level = level x measured / 53 (`sub_82783210`), then picks exposure and gain so that exposure x gain = 34.188 / level (`sub_82779FC8`, steps from "NuiV1TCRecipe60"), and sends them with code 35 (`sub_82779310`, `sub_82778B48`). So it assumes the picture's brightness is proportional to exposure x gain. Settled: the new level within 19% of the one in force (43% to stay settled).
+* **The settings fields** (offsets in the 92-byte settings, which sit at +28 of the code 35 and 36 blocks): +0 flags, low 4 bits = exposure (1) and gains 6, 7, 8 (2, 4, 8) set; +24 automatic exposure; +48/+52/+56 gains 6/7/8, 16.16 linear (0x10000 = 1.0, clamped to 1/64..64; gain 7 is the master, 6 and 8 add white-balance offsets taken from the code 36 reply [names inf]); +60 exposure in ms, 16.16; +64 mains Hz in the code 36 reply.
+* The 12 bytes GetIdentityData matches (settings +8..+19, section 14.1) hold none of these, so changing exposure does not make the title wait for newly stamped frames.
+
+**What this means for Xenia.** Xenia answered code 36 with STATUS_NOT_IMPLEMENTED (every #421 log: "request 36 (not handled), answered C0000002") and its picture ignored exposure and gain, so the face stayed at about 125 against a target of 53 and the loop never settled: no sample, a silent timeout. Log rows 69 and 70 answer code 36 with the exposure and gains in force (33.3 ms and 1.0 after automatic exposure, so the device's picture is the picture at those settings) and scale the colour frame by (exposure x gain 7) / (33.3 ms x 1.0).
 
 ### Open questions
 
