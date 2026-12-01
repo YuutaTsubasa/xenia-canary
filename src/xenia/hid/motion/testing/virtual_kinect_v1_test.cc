@@ -178,4 +178,38 @@ TEST_CASE("A two-byte colour frame is the picture as UYVY",
   }
 }
 
+TEST_CASE("A colour frame follows the exposure the title sets",
+          "[motion][virtual_kinect_v1]") {
+  std::vector<uint8_t> bayer = {100, 200, 50, 255};
+  bayer.resize(kV1ColourFrameBytes, 128);
+  ScaleV1ColourFrame(bayer, 0.5f);
+  REQUIRE(bayer[0] == 50);
+  REQUIRE(bayer[1] == 100);
+  REQUIRE(bayer[2] == 25);
+  REQUIRE(bayer[3] == 128);
+  ScaleV1ColourFrame(bayer, 4.0f);
+  REQUIRE(bayer[0] == 200);
+  REQUIRE(bayer[1] == 255);  // clipped
+  REQUIRE(bayer[2] == 100);
+
+  // At 1 nothing changes.
+  std::vector<uint8_t> same = bayer;
+  ScaleV1ColourFrame(same, 1.0f);
+  REQUIRE(same == bayer);
+
+  // YUV: luma scales, chroma scales around the middle.
+  std::vector<uint8_t> uyvy(kV1ColourFrameBytes * 2, 128);
+  uyvy[0] = 168;  // U
+  uyvy[1] = 200;  // Y0
+  uyvy[2] = 88;   // V
+  uyvy[3] = 100;  // Y1
+  ScaleV1ColourFrame(uyvy, 0.5f);
+  REQUIRE(uyvy[0] == 148);
+  REQUIRE(uyvy[1] == 100);
+  REQUIRE(uyvy[2] == 108);
+  REQUIRE(uyvy[3] == 50);
+  REQUIRE(uyvy[5] == 64);   // a plain grey pixel's luma
+  REQUIRE(uyvy[4] == 128);  // and no chroma
+}
+
 }  // namespace xe::hid::motion::test

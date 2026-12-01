@@ -125,6 +125,23 @@ bool EncodeV1ColourFrame(const DepthImage& depth, std::span<uint8_t> out) {
   return true;
 }
 
+void ScaleV1ColourFrame(std::span<uint8_t> frame, float brightness) {
+  if (!(brightness >= 0.0f) || std::abs(brightness - 1.0f) < 1.0f / 512) {
+    return;
+  }
+  if (frame.size() == kV1ColourFrameBytes * 2) {
+    // U Y0 V Y1: even bytes are chroma, odd bytes luma.
+    for (size_t i = 0; i < frame.size(); i += 2) {
+      frame[i] = ToByte(128.0f + (frame[i] - 128.0f) * brightness);
+      frame[i + 1] = ToByte(frame[i + 1] * brightness);
+    }
+    return;
+  }
+  for (uint8_t& value : frame) {
+    value = ToByte(value * brightness);
+  }
+}
+
 }  // namespace motion
 }  // namespace hid
 }  // namespace xe

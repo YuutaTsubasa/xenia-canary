@@ -111,6 +111,15 @@ constexpr uint8_t kV1ColourGrey = 0x80;
 // or `out` is neither kV1ColourFrameBytes nor twice that long.
 bool EncodeV1ColourFrame(const DepthImage& depth, std::span<uint8_t> out);
 
+// Makes a colour frame (either size above) as bright as the v1's sensor
+// would give at `brightness` times the light of the device's own picture:
+// a title sets the camera's exposure and gain itself and expects the
+// picture to follow them in proportion (docs/kinect-pscam.md section
+// 14.8). Bayer values and YUV luma are multiplied, YUV chroma is
+// multiplied around its middle (so a colour keeps its hue), and anything
+// past full is clipped, as a sensor's is. Does nothing at 1.
+void ScaleV1ColourFrame(std::span<uint8_t> frame, float brightness);
+
 }  // namespace motion
 }  // namespace hid
 }  // namespace xe

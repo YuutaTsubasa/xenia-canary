@@ -104,6 +104,8 @@ constexpr uint32_t kSettingsKnownMask = 0xF;
 constexpr uint32_t kSettingsExposureFlag = 1;
 // 60 Hz mains: the library's default exposure steps.
 constexpr uint32_t kMainsHertz = 60;
+// How many of the title's exposure changes are logged.
+constexpr uint32_t kExposureLogs = 20;
 enum PsCamStream : uint32_t {
   kStreamColour = 2,
   kStreamDepth = 4,
@@ -550,6 +552,15 @@ uint32_t KinectCamera::FillColourRead(uint32_t block) {
   if (!coloured) {
     std::memset(buffer.data(), hid::motion::kV1ColourGrey, buffer.size());
   }
+  // As bright as the exposure and gain the title set (section 14.8): its
+  // identity code only takes a face sample once the face is as bright as
+  // it asked for.
+  float brightness;
+  {
+    std::lock_guard<std::mutex> guard(lock_);
+    brightness = exposure_.brightness();
+  }
+  hid::motion::ScaleV1ColourFrame(buffer, brightness);
   if (coloured && !colour_picture_logged_) {
     colour_picture_logged_ = true;
     XELOGI("Kinect camera: colour frames now show the device's picture");
@@ -735,6 +746,7 @@ void KinectCamera::CompleteSettings(uint32_t block) {
   // set replaces the one in force, as a camera keeps a register.
   {
     std::lock_guard<std::mutex> guard(lock_);
+    const ColourExposure before = exposure_;
     const uint32_t flags = words[kSettingsFlags];
     if (words[kSettingsAutoExposure]) {
       exposure_ = ColourExposure();
@@ -748,6 +760,16 @@ void KinectCamera::CompleteSettings(uint32_t block) {
           exposure_.gains[i] = words[kSettingsGains + i];
         }
       }
+    }
+    if ((exposure_.milliseconds != before.milliseconds ||
+         exposure_.gains != before.gains) &&
+        exposure_logs_ < kExposureLogs) {
+      ++exposure_logs_;
+      XELOGI(
+          "Kinect camera: the title set exposure {:.1f} ms, gain {:.2f}; the "
+          "colour picture is now {:.2f} times as bright as the device's",
+          exposure_.milliseconds / 65536.0, exposure_.gains[1] / 65536.0,
+          exposure_.brightness());
     }
   }
   if (!settings_logged_) {
