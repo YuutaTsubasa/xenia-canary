@@ -10,6 +10,8 @@
 #ifndef XENIA_KERNEL_NUI_H_
 #define XENIA_KERNEL_NUI_H_
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include "xenia/base/byte_order.h"
 
@@ -47,6 +49,16 @@ class NUIController {
   void SetSessionId(uint64_t id);
   uint32_t NuiHudCheck(uint64_t tracking_id);
 
+  // Kinect identity (docs/kinect-pscam.md section 14): a title's NUI library
+  // keeps 8 identity entries, one per face it has learned, and asks XAM
+  // which signed-in player each belongs to (XamUserNuiGetUserIndex). An
+  // entry belongs to no one until the title reports that it learned a face
+  // into it (XAM message 0x2C003).
+  static constexpr uint32_t kIdentityEntries = 8;
+  // The user index the entry belongs to, or -1 for no one.
+  int32_t GetEntryUser(uint32_t entry);
+  void SetEntryUser(uint32_t entry, int32_t user);
+
  private:
   uint32_t nui_data_ptr = 0x1;  // Meant to be a ptr to a larger structure
   char nui_unknown_2 = 0x1;     // exists at 0x50 within nui data structure
@@ -56,6 +68,8 @@ class NUIController {
   uint32_t tilt_callback_ = 0x0;
   uint32_t init_flags_ = 0x0;
   uint64_t nui_versions_[2] = {};
+  std::array<std::atomic<int32_t>, kIdentityEntries> entry_users_ = {
+      -1, -1, -1, -1, -1, -1, -1, -1};
 };
 
 enum X_TILT_STATUS_FLAGS : uint32_t {
