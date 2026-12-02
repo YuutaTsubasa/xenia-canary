@@ -42,6 +42,9 @@ class XamApp : public App {
   // identity callback that the skeleton in this 0x2B002 frame is a
   // signed-in player.
   void AnnounceIdentity(const uint8_t* frame);
+  // Takes the title's result of learning a face (0x2C003): gives the entry
+  // to the signed-in player and tells the title (0x2C00F).
+  void TakeEnrollResult(const uint8_t* result);
   // Logs whether the title's skeleton tracker sees anyone in 0x2B002 frames.
   void ReportTracking(const uint8_t* frame);
 

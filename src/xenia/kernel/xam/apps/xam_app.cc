@@ -338,6 +338,19 @@ X_HRESULT XamApp::ExecuteDispatchMessage(uint32_t message, uint32_t buffer_ptr,
       XELOGD("XNuiTitleShutdown stubbed");
       return X_E_SUCCESS;
     }
+    case 0x0002C003: {
+      // The title's result of learning a face (the enroll job 0x2C006
+      // started): {hr, tracking id, entry, flags}. On a console XAM then
+      // knows whose face that entry holds. Give it to the signed-in player
+      // and tell the title to ask again whose each entry is (0x2C00F), so
+      // the skeleton it hands the game carries that player's user index
+      // (docs/kinect-pscam.md section 14.9).
+      if (!buffer_ptr) {
+        return X_E_INVALIDARG;
+      }
+      TakeEnrollResult(buffer);
+      return X_E_SUCCESS;
+    }
     case 0x0002C009: {
       // Registers (non-zero) or removes (zero) a Kinect identity callback.
       // TODO(knuckleslee): Invoke the callback for identity notifications.
@@ -524,6 +537,57 @@ void XamApp::AnnounceIdentity(const uint8_t* frame) {
     uint64_t result = kernel_state->processor()->Execute(
         thread->thread_state(), callback, args, xe::countof(args));
     XELOGI("XamApp: the identity callback answered {:08X}", uint32_t(result));
+  });
+}
+
+void XamApp::TakeEnrollResult(const uint8_t* result) {
+  const uint32_t hr = xe::load_and_swap<uint32_t>(result);
+  const uint32_t tracking_id = xe::load_and_swap<uint32_t>(result + 4);
+  const int32_t entry = xe::load_and_swap<int32_t>(result + 8);
+  int32_t user = -1;
+  for (uint32_t i = 0; i < XUserMaxUserCount; ++i) {
+    if (kernel_state_->xam_state()->GetUserProfile(i)) {
+      user = int32_t(i);
+      break;
+    }
+  }
+  const bool learned = hr == 0 && entry >= 0 &&
+                       uint32_t(entry) < NUIController::kIdentityEntries;
+  if (!learned || user < 0 || !cvars::motion_sign_in_first_user) {
+    // -5: it ran out of time; -1 with 0x83010008: the skeleton was lost.
+    XELOGI(
+        "XamApp: the title did not learn the face of skeleton {:08X} (result "
+        "{:08X}, entry {}){}",
+        tracking_id, hr, entry,
+        learned ? ", and there is no signed-in player to give it to" : "");
+    return;
+  }
+  kernel_state_->nui()->SetEntryUser(uint32_t(entry), user);
+  XELOGI(
+      "XamApp: the title learned the face of skeleton {:08X} into entry {}; "
+      "that entry is now player {}",
+      tracking_id, entry, user);
+  const uint32_t callback = identity_callback_;
+  if (!callback) {
+    return;
+  }
+  if (!identity_block_) {
+    identity_block_ = memory_->SystemHeapAlloc(16);
+  }
+  const uint32_t block = identity_block_;
+  auto kernel_state = kernel_state_;
+  kernel_state_->Dispatch([kernel_state, callback, block]() {
+    auto thread = XThread::GetCurrentThread();
+    if (!thread) {
+      return;
+    }
+    uint64_t args[] = {0x0002C00F, block};
+    uint64_t result = kernel_state->processor()->Execute(
+        thread->thread_state(), callback, args, xe::countof(args));
+    XELOGI(
+        "XamApp: told the title to look up whose its identity entries are; "
+        "it answered {:08X}",
+        uint32_t(result));
   });
 }
 
