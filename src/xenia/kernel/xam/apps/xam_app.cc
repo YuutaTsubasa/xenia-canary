@@ -235,6 +235,42 @@ X_HRESULT XamApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       XELOGD("XNuiTitleShutdown stubbed");
       return X_E_SUCCESS;
     }
+    case 0x0002A004:
+    case 0x0002A005:
+    case 0x0002A006: {
+      // The title's NUI library keeps what it learned of faces in a blob
+      // XAM stores for it, named "NuiIdentity" (docs/kinect-pscam.md
+      // section 14.9). Right after learning a face it reads the blob
+      // (0x2A005: +0 name, +8 the address of the blob's id, +16 buffer, +20
+      // the address of its size), merges, checks the name (0x2A006) and
+      // writes it back (0x2A004). Nothing is kept yet: say nothing is
+      // stored and that the write worked. They all failed before, which
+      // only dropped the save.
+      if (!buffer_ptr) {
+        return X_E_INVALIDARG;
+      }
+      if (message == 0x0002A005) {
+        const uint32_t id_ptr = xe::load_and_swap<uint32_t>(buffer + 12);
+        const uint32_t size_ptr = xe::load_and_swap<uint32_t>(buffer + 20);
+        if (id_ptr) {
+          xe::store_and_swap<uint64_t>(memory_->TranslateVirtual(id_ptr), 0);
+        }
+        if (size_ptr) {
+          xe::store_and_swap<uint32_t>(memory_->TranslateVirtual(size_ptr),
+                                       0);
+        }
+      }
+      static std::atomic<uint32_t> logged{0};
+      if (logged.fetch_add(1) < 6) {
+        XELOGI("XamApp: the title {} its stored face data (0x{:05X}); said {}",
+               message == 0x0002A004   ? "wrote"
+               : message == 0x0002A005 ? "asked for"
+                                       : "named",
+               message,
+               message == 0x0002A005 ? "nothing is stored" : "it worked");
+      }
+      return X_E_SUCCESS;
+    }
     case 0x0002C003: {
       // The title's result of learning a face (the enroll job 0x2C006
       // started): {hr, tracking id, entry, flags}. On a console XAM then
