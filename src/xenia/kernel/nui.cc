@@ -63,6 +63,14 @@ uint32_t NUIController::NuiHudCheck(uint64_t tracking_id) {
   };
   return X_ERROR_SUCCESS;
 };
+int32_t NUIController::GetEntryUser(uint32_t entry) {
+  return entry < kIdentityEntries ? entry_users_[entry].load() : -1;
+}
+void NUIController::SetEntryUser(uint32_t entry, int32_t user) {
+  if (entry < kIdentityEntries) {
+    entry_users_[entry] = user;
+  }
+}
 
 }  // namespace kernel
 }  // namespace xe

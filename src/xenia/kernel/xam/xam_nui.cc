@@ -117,19 +117,28 @@ static int32_t FirstSignedInUser() {
   return -1;
 }
 
-dword_result_t XamUserNuiGetUserIndex_entry(unknown_t unk, lpdword_t index) {
+// Which signed-in player an identity entry (a face the title's NUI library
+// learned) belongs to. The library asks for each of its 8 entries and puts
+// the answer in the skeletons it hands the game, so it is how a game sees a
+// signed-in player in front of the camera (docs/kinect-pscam.md section
+// 14.9). It used to answer user 0 for every entry: the library then took
+// all 8 as in use, and had no free one left to learn a face into (0x83010006
+// in Kinect Sports and Nike+ Kinect Training). Now an entry belongs to a
+// player only once the title has learned a face into it (XamApp, 0x2C003).
+dword_result_t XamUserNuiGetUserIndex_entry(dword_t entry, lpdword_t index) {
   static std::atomic<uint32_t> count{0};
-  const bool log = FirstIdentityCall(count);
-  int32_t user = cvars::motion_sign_in_first_user ? FirstSignedInUser() : -1;
+  const bool log = count.fetch_add(1) < 12;
+  const int32_t user = kernel_state()->nui()->GetEntryUser(entry);
   if (user >= 0 && index) {
     *index = uint32_t(user);
     if (log) {
-      XELOGI("XamUserNuiGetUserIndex({:08X}): user {}", uint32_t(unk), user);
+      XELOGI("XamUserNuiGetUserIndex(entry {}): user {}", uint32_t(entry),
+             user);
     }
     return X_E_SUCCESS;
   }
   if (log) {
-    XELOGI("XamUserNuiGetUserIndex({:08X}): no user", uint32_t(unk));
+    XELOGI("XamUserNuiGetUserIndex(entry {}): no one", uint32_t(entry));
   }
   return X_E_NO_SUCH_USER;
 }
