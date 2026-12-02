@@ -45,6 +45,9 @@ class XamApp : public App {
   // Takes the title's result of learning a face (0x2C003): gives the entry
   // to the signed-in player and tells the title (0x2C00F).
   void TakeEnrollResult(const uint8_t* result);
+  // After the title fails to learn the face of the announced skeleton,
+  // announces it again a little later, a few times at most.
+  void RetryAnnounce(uint32_t tracking_id);
   // Logs whether the title's skeleton tracker sees anyone in 0x2B002 frames.
   void ReportTracking(const uint8_t* frame);
 
@@ -52,7 +55,20 @@ class XamApp : public App {
   // to it, and the tracking id of the skeleton last announced.
   std::atomic<uint32_t> identity_callback_ = 0;
   uint32_t identity_block_ = 0;
+  // Guards the announce state below: 0x2B002 frames and the title's result
+  // (0x2C003) come from different threads.
+  std::mutex identity_mutex_;
   uint32_t identified_tracking_id_ = 0;
+  // Frames the announced skeleton has been missing, and the skeleton waiting
+  // to be announced with the frames it has been tracked in a row.
+  uint32_t missing_frames_ = 0;
+  uint32_t steady_tracking_id_ = 0;
+  uint32_t steady_frames_ = 0;
+  // After the title fails to learn a face, frames to wait before announcing
+  // that skeleton again, and how many times the last failed one has failed.
+  uint32_t announce_wait_frames_ = 0;
+  uint32_t failed_tracking_id_ = 0;
+  uint32_t failures_ = 0;
 
   // ReportTracking's counts.
   std::mutex tracking_mutex_;

@@ -527,27 +527,58 @@ void XamApp::AnnounceIdentity(const uint8_t* frame) {
   constexpr uint32_t kSkeletons = 6;
   constexpr uint32_t kSkeletonBytes = 448;
   constexpr uint32_t kSkeletonTracked = 2;
+  constexpr uint32_t kSteadyFrames = 30;  // about a second
   uint32_t tracking_id = 0;
-  bool still_there = false;
-  for (uint32_t i = 0; i < kSkeletons; ++i) {
-    const uint8_t* skeleton = frame + 48 + i * kSkeletonBytes;
-    if (xe::load_and_swap<uint32_t>(skeleton) != kSkeletonTracked) {
-      continue;
+  {
+    // Decide under the lock, but queue the callback after letting go of it:
+    // Dispatch takes the kernel's global lock.
+    std::lock_guard<std::mutex> lock(identity_mutex_);
+    if (announce_wait_frames_) {
+      --announce_wait_frames_;
+      return;
     }
-    const uint32_t id = xe::load_and_swap<uint32_t>(skeleton + 4);
-    if (id == identified_tracking_id_) {
-      still_there = true;
-    } else if (!tracking_id) {
-      tracking_id = id;
+    bool still_there = false;
+    for (uint32_t i = 0; i < kSkeletons; ++i) {
+      const uint8_t* skeleton = frame + 48 + i * kSkeletonBytes;
+      if (xe::load_and_swap<uint32_t>(skeleton) != kSkeletonTracked) {
+        continue;
+      }
+      const uint32_t id = xe::load_and_swap<uint32_t>(skeleton + 4);
+      if (id == identified_tracking_id_) {
+        still_there = true;
+      } else if (!tracking_id) {
+        tracking_id = id;
+      }
     }
+    if (still_there) {
+      missing_frames_ = 0;
+      return;
+    }
+    // The tracker drops a skeleton for a frame now and then, most of all in
+    // the first seconds. Forget the announced one only after it has been
+    // gone for a while, and announce a new one only once it has stayed:
+    // in test build 18 Kinect Sports announced the same skeleton twice in a
+    // row this way, and the title failed both times.
+    if (identified_tracking_id_) {
+      if (++missing_frames_ < kSteadyFrames) {
+        return;
+      }
+      identified_tracking_id_ = 0;  // they left; announce whoever is next
+    }
+    if (!tracking_id) {
+      steady_frames_ = 0;
+      return;
+    }
+    if (tracking_id != steady_tracking_id_) {
+      steady_tracking_id_ = tracking_id;
+      steady_frames_ = 0;
+    }
+    if (++steady_frames_ < kSteadyFrames) {
+      return;
+    }
+    identified_tracking_id_ = tracking_id;
+    missing_frames_ = 0;
   }
-  if (still_there || !tracking_id) {
-    if (!still_there) {
-      identified_tracking_id_ = 0;  // they left; announce whoever comes next
-    }
-    return;
-  }
-  identified_tracking_id_ = tracking_id;
   if (!identity_block_) {
     identity_block_ = memory_->SystemHeapAlloc(16);
   }
@@ -576,6 +607,40 @@ void XamApp::AnnounceIdentity(const uint8_t* frame) {
   });
 }
 
+// The title can fail to learn a face that is still in front of the Kinect:
+// in test build 18 (Free-Riders-Recompiled#421) Kinect Sports, Kinect Sports:
+// Season Two and Kinectimals Now with Bears answered 0x83010008 two log lines
+// after the first announcement, while their own tracker kept the player in
+// every frame. Each tracking id was announced only once, so they never tried
+// again; Kinectimals and Nike+ learned the face only when the player got a
+// new tracking id. So after a failure, announce the same skeleton again
+// about a second later, up to kMaxTries times.
+void XamApp::RetryAnnounce(uint32_t tracking_id) {
+  constexpr uint32_t kWaitFrames = 30;
+  constexpr uint32_t kMaxTries = 5;
+  std::lock_guard<std::mutex> lock(identity_mutex_);
+  if (tracking_id != identified_tracking_id_) {
+    return;  // the title already gave up on that one, or someone else came
+  }
+  if (tracking_id != failed_tracking_id_) {
+    failed_tracking_id_ = tracking_id;
+    failures_ = 0;
+  }
+  if (++failures_ >= kMaxTries) {
+    XELOGI(
+        "XamApp: the title failed {} times on skeleton {:08X}; not asking "
+        "again",
+        failures_, tracking_id);
+    return;
+  }
+  identified_tracking_id_ = 0;
+  announce_wait_frames_ = kWaitFrames;
+  XELOGI(
+      "XamApp: will tell the title about skeleton {:08X} again in {} frames "
+      "(try {} of {})",
+      tracking_id, kWaitFrames, failures_ + 1, kMaxTries);
+}
+
 void XamApp::TakeEnrollResult(const uint8_t* result) {
   const uint32_t hr = xe::load_and_swap<uint32_t>(result);
   const uint32_t tracking_id = xe::load_and_swap<uint32_t>(result + 4);
@@ -596,6 +661,9 @@ void XamApp::TakeEnrollResult(const uint8_t* result) {
         "{:08X}, entry {}){}",
         tracking_id, hr, entry,
         learned ? ", and there is no signed-in player to give it to" : "");
+    if (!learned) {
+      RetryAnnounce(tracking_id);
+    }
     return;
   }
   kernel_state_->nui()->SetEntryUser(uint32_t(entry), user);

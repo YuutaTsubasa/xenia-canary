@@ -933,6 +933,12 @@ Fifth tracing pass (2026-12-02), after test build 17 (#421): Rhythm Party, Fight
 
 **What Xenia does now** (motion-capture-log.md rows 71 to 73): entries belong to no one at start; 0x2C003 with hr 0 and entry 0..7 gives that entry to the first signed-in player and calls the identity callback with 0x2C00F; 0x2A005 says nothing is stored, and 0x2A004/0x2A006 succeed without keeping anything.
 
+**Test build 18 (#421, 2026-12-02).** The whole chain ran in Rhythm Party, UFC Personal Trainer, Fighters Uncaged, Kinectimals and Nike+ Kinect Training: 0x2C003 with entry 0, `XamUserNuiGetUserIndex(entry 0)` = user 0 from the callback thread, 0x2C00F answered 0, then 0x2A005/6/4 to save. The 0x83010008 failures (Kinect Sports, Kinect Sports: Season Two, Kinectimals Now with Bears, and the first try in Kinectimals and Nike+) came two log lines after the very first announcement, made on the first frame the title's tracker had someone, while that tracker then kept the player in 300 of every 300 frames. Kinect Sports announced the same tracking id twice in a row: a frame without a tracked skeleton had reset the announce. Each tracking id was announced only once, so the titles never tried again; Kinectimals and Nike+ learned the face only when the player came back with a new tracking id. [inf] The title's slots (S.+324/+328) are not yet settled on that first frame.
+
+**What Xenia does now** (motion-capture-log.md row 74): a skeleton is announced only after it has been tracked for 30 frames in a row, and forgotten only after 30 frames without it; after 0x2C003 fails for the announced skeleton, it is announced again 30 frames later, at most 5 tries per tracking id.
+
+Still unanswered in test build 18: 0x2C00D, sent again and again while playing in Fighters Uncaged, Kinect Sports and Kinectimals Now with Bears (block: two stack pointers, 0, 0x00111148, a pointer, 0x128 or 0x108, a code address, a float); and 0x2A007/0x2A008 for the profile (asked at start, as in section 2).
+
 ### Open questions
 
 * Which callback message the console sends when it recognises a signed-in player (0x2C006 is the likely one), and what `entry` and `flags` should be. Entry looks like the enrollment index (0..7).
