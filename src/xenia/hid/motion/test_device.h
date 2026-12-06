@@ -45,6 +45,9 @@ class TestMotionDevice final : public MotionDevice {
   // hand: standing for 4 s, then the right hand up in front for 8 s, swaying
   // from side to side, over and over.
   static Body RaisingHandPlayer(double seconds);
+  // The same 12 s, but the right arm swings up until the hand is above the
+  // head, and stays there (motion_test_hand_above_head).
+  static Body HandAboveHeadPlayer(double seconds);
 
  private:
   std::chrono::steady_clock::time_point opened_at_ = {};
