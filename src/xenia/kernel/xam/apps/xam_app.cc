@@ -473,18 +473,31 @@ X_HRESULT XamApp::ExecuteDispatchMessage(uint32_t message, uint32_t buffer_ptr,
 // Says in the log whether the title's own skeleton tracker sees anyone, so a
 // tester's log shows why nobody was announced: the first frame with a
 // tracked skeleton, and every 300 frames (about 10 s) how many had one, the
-// first 12 times.
+// first 12 times. Each report also says how high the first player's hands
+// went compared with the head, as the title's tracker sees them, and whose
+// skeleton the title thinks it is: Kinect Sports waits for a hand above the
+// head, and neither can be seen from outside.
 void XamApp::ReportTracking(const uint8_t* frame) {
   constexpr uint32_t kSkeletons = 6;
   constexpr uint32_t kSkeletonBytes = 448;
   constexpr uint32_t kSkeletonTracked = 2;
   constexpr uint32_t kFramesPerReport = 300;
   constexpr uint32_t kReports = 12;
+  // In a skeleton: the 20 joints (x, y, z, w) at +32 and their states at
+  // +352 (2 = seen, 1 = guessed), in the Kinect SDK's order.
+  constexpr uint32_t kJoints = 32;
+  constexpr uint32_t kJointStates = 352;
+  constexpr uint32_t kHead = 3;
+  constexpr uint32_t kHands[] = {7, 11};
   uint32_t tracked = 0;
+  const uint8_t* player = nullptr;
   for (uint32_t i = 0; i < kSkeletons; ++i) {
-    if (xe::load_and_swap<uint32_t>(frame + 48 + i * kSkeletonBytes) ==
-        kSkeletonTracked) {
+    const uint8_t* skeleton = frame + 48 + i * kSkeletonBytes;
+    if (xe::load_and_swap<uint32_t>(skeleton) == kSkeletonTracked) {
       ++tracked;
+      if (!player) {
+        player = skeleton;
+      }
     }
   }
   std::lock_guard<std::mutex> lock(tracking_mutex_);
@@ -497,6 +510,24 @@ void XamApp::ReportTracking(const uint8_t* frame) {
   ++tracking_frames_total_;
   ++tracking_frames_;
   tracking_frames_with_someone_ += tracked ? 1 : 0;
+  if (player) {
+    auto height = [&](uint32_t joint) {
+      return xe::load_and_swap<float>(player + kJoints + joint * 16 + 4);
+    };
+    bool up = false;
+    bool seen = false;
+    for (uint32_t hand : kHands) {
+      const float above = height(hand) - height(kHead);
+      hand_up_metres_ = std::max(hand_up_metres_, above);
+      if (above > 0.0f) {
+        up = true;
+        seen |= xe::load_and_swap<uint32_t>(player + kJointStates + hand * 4) ==
+                2;
+      }
+    }
+    hand_up_frames_ += up ? 1 : 0;
+    hand_up_seen_frames_ += seen ? 1 : 0;
+  }
   if (tracking_frames_ == kFramesPerReport) {
     if (tracking_reports_ < kReports) {
       ++tracking_reports_;
@@ -505,9 +536,21 @@ void XamApp::ReportTracking(const uint8_t* frame) {
           "the last {} frames",
           tracking_reports_, kReports, tracking_frames_with_someone_,
           kFramesPerReport);
+      if (player) {
+        XELOGI(
+            "XamApp: hand report {}/{}: a hand above the head in {} frames "
+            "(seen, not guessed, in {}), at most {:.2f} m above it; the title "
+            "has the skeleton as entry {}, player {}",
+            tracking_reports_, kReports, hand_up_frames_, hand_up_seen_frames_,
+            hand_up_metres_, xe::load_and_swap<int32_t>(player + 8),
+            xe::load_and_swap<int32_t>(player + 12));
+      }
     }
     tracking_frames_ = 0;
     tracking_frames_with_someone_ = 0;
+    hand_up_frames_ = 0;
+    hand_up_seen_frames_ = 0;
+    hand_up_metres_ = -10.0f;
   }
 }
 

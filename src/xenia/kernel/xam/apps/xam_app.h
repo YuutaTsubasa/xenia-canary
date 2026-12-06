@@ -77,6 +77,11 @@ class XamApp : public App {
   uint32_t tracking_frames_ = 0;
   uint32_t tracking_frames_with_someone_ = 0;
   uint32_t tracking_reports_ = 0;
+  // Frames since the last report with a hand above the head, those where the
+  // title's tracker saw that hand rather than guessed it, and the highest.
+  uint32_t hand_up_frames_ = 0;
+  uint32_t hand_up_seen_frames_ = 0;
+  float hand_up_metres_ = -10.0f;
 };
 
 }  // namespace apps
