@@ -128,8 +128,14 @@ DECLARE_XAM_EXPORT1(XamAvatarGetManifestsByXuid, kAvatars, kStub)
 dword_result_t XamAvatarGetAssetsResultSize_entry(
     dword_t avatar_component_mask, lpdword_t result_buffer_size_ptr,
     lpdword_t gpu_resource_buffer_size_ptr) {
-  *result_buffer_size_ptr = 0;
-  *gpu_resource_buffer_size_ptr = 0;
+  // There are no avatar models to give, but the buffers must be real ones:
+  // Kinect Sports allocates this many bytes, clears them, and later reads how
+  // many models there are from them even though XamAvatarGetAssets failed.
+  // With a size of 0 it read its heap's leftovers and crashed most of the
+  // time; with a cleared buffer it finds 0 models.
+  constexpr uint32_t kEmptyBufferSize = 0x1000;
+  *result_buffer_size_ptr = kEmptyBufferSize;
+  *gpu_resource_buffer_size_ptr = kEmptyBufferSize;
 
   return X_STATUS_SUCCESS;
 }
