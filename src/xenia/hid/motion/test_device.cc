@@ -10,7 +10,9 @@
 #include "xenia/hid/motion/test_device.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <fstream>
 
 #include "xenia/base/cvar.h"
 #include "xenia/hid/motion/synthetic_depth.h"
@@ -25,6 +27,14 @@ DEFINE_bool(motion_test_hand_above_head, false,
             "With motion_test_raise_hand, the hand goes straight up above the "
             "head instead and stays there, as Kinect Sports asks for on its "
             "title screen.",
+            "HID");
+DEFINE_path(motion_test_point_file, "",
+            "With motion_device = test, a text file with three numbers, read "
+            "again for every frame: how many metres to the right of, above "
+            "and in front of the right shoulder the player holds the right "
+            "hand. Change it while a title runs to work its menus with the "
+            "hand cursor. While there is no such file the player does what "
+            "the other motion_test settings say.",
             "HID");
 DEFINE_double(motion_test_sensor_height, 0.9,
               "With motion_device = test, how many metres above the floor the "
@@ -81,6 +91,21 @@ bool TestMotionDevice::GetNewestFrame(SensorFrame& frame) {
                 : cvars::motion_test_hand_above_head
                     ? HandAboveHeadPlayer(seconds)
                     : RaisingHandPlayer(seconds);
+  if (!cvars::motion_test_point_file.empty()) {
+    std::ifstream file(cvars::motion_test_point_file);
+    std::array<float, 3> target;
+    if (!file.is_open()) {
+      point_target_.reset();
+    } else if (file >> target[0] >> target[1] >> target[2]) {
+      point_target_ = target;
+    }
+    // The last target also stands while the file is being rewritten.
+    if (point_target_) {
+      // Gently: a title's tracker loses a hand that jumps.
+      point_hand_ = MoveTowards(point_hand_, *point_target_, 0.04f);
+      player = PointingPlayer(point_hand_);
+    }
+  }
   // The players stand on the floor below a sensor 0.9 m up, 2.5 m away.
   float farther = float(cvars::motion_test_distance) - 2.5f;
   float lower = float(cvars::motion_test_sensor_height) - room.sensor_height;
@@ -175,6 +200,54 @@ Body TestMotionDevice::HandAboveHeadPlayer(double seconds) {
   put(Joint::kWristRight, 0.53);
   put(Joint::kHandRight, 0.61);
   return body;
+}
+
+Body TestMotionDevice::PointingPlayer(const std::array<float, 3>& hand) {
+  Body body = StandingPlayer();
+  const std::array<float, 3> shoulder =
+      body.joints[size_t(Joint::kShoulderRight)];
+  // Two equal halves, as long together as the standing arm; a hand farther
+  // away than that ends up at arm's length.
+  constexpr float kHalf = 0.3f;
+  float reach = std::hypot(hand[0], hand[1], hand[2]);
+  float scale = std::min(1.0f, 2.0f * kHalf / std::max(reach, 0.01f));
+  // Towards the sensor is a smaller z.
+  const std::array<float, 3> to_hand = {hand[0] * scale, hand[1] * scale,
+                                        -hand[2] * scale};
+  reach = std::max(reach * scale, 0.01f);
+  // The elbow bends down and a little outwards, square to the line from
+  // shoulder to hand.
+  std::array<float, 3> bend = {0.5f, -1.0f, 0.0f};
+  float along = (bend[0] * to_hand[0] + bend[1] * to_hand[1]) / (reach * reach);
+  for (int i = 0; i < 3; ++i) {
+    bend[i] -= along * to_hand[i];
+  }
+  float bend_length = std::max(std::hypot(bend[0], bend[1], bend[2]), 0.01f);
+  float out =
+      std::sqrt(std::max(0.0f, kHalf * kHalf - reach * reach * 0.25f)) /
+      bend_length;
+  for (int i = 0; i < 3; ++i) {
+    float elbow = to_hand[i] * 0.5f + bend[i] * out;
+    body.joints[size_t(Joint::kElbowRight)][i] = shoulder[i] + elbow;
+    body.joints[size_t(Joint::kWristRight)][i] =
+        shoulder[i] + elbow + (to_hand[i] - elbow) * 0.75f;
+    body.joints[size_t(Joint::kHandRight)][i] = shoulder[i] + to_hand[i];
+  }
+  return body;
+}
+
+std::array<float, 3> TestMotionDevice::MoveTowards(
+    const std::array<float, 3>& from, const std::array<float, 3>& to,
+    float most) {
+  float away = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  if (away <= most) {
+    return to;
+  }
+  std::array<float, 3> moved;
+  for (int i = 0; i < 3; ++i) {
+    moved[i] = from[i] + (to[i] - from[i]) * most / away;
+  }
+  return moved;
 }
 
 }  // namespace motion

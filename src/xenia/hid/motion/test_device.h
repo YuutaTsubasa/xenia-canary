@@ -10,9 +10,10 @@
 #ifndef XENIA_HID_MOTION_TEST_DEVICE_H_
 #define XENIA_HID_MOTION_TEST_DEVICE_H_
 
-#include <chrono>
-
+#include <array>
 #include <atomic>
+#include <chrono>
+#include <optional>
 
 #include "xenia/hid/motion/motion_device.h"
 
@@ -48,10 +49,20 @@ class TestMotionDevice final : public MotionDevice {
   // The same 12 s, but the right arm swings up until the hand is above the
   // head, and stays there (motion_test_hand_above_head).
   static Body HandAboveHeadPlayer(double seconds);
+  // The same player holding the right hand this many metres to the right of,
+  // above and in front of the right shoulder (motion_test_point_file).
+  static Body PointingPlayer(const std::array<float, 3>& hand);
+  // `from`, moved at most `most` metres towards `to`.
+  static std::array<float, 3> MoveTowards(const std::array<float, 3>& from,
+                                          const std::array<float, 3>& to,
+                                          float most);
 
  private:
   std::chrono::steady_clock::time_point opened_at_ = {};
   std::atomic<float> view_tilt_ = 0.0f;
+  // Where the pointing hand should be and is; it starts hanging down.
+  std::optional<std::array<float, 3>> point_target_;
+  std::array<float, 3> point_hand_ = {0.03f, -0.56f, 0.0f};
 };
 
 }  // namespace motion
