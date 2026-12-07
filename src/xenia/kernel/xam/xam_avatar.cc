@@ -125,17 +125,19 @@ dword_result_t XamAvatarGetManifestsByXuid_entry(
 }
 DECLARE_XAM_EXPORT1(XamAvatarGetManifestsByXuid, kAvatars, kStub)
 
+// There are no avatar models to give, but the buffers a title allocates for
+// them are real ones of this size.
+constexpr uint32_t kEmptyAssetsSize = 0x1000;
+
 dword_result_t XamAvatarGetAssetsResultSize_entry(
     dword_t avatar_component_mask, lpdword_t result_buffer_size_ptr,
     lpdword_t gpu_resource_buffer_size_ptr) {
-  // There are no avatar models to give, but the buffers must be real ones:
   // Kinect Sports allocates this many bytes, clears them, and later reads how
   // many models there are from them even though XamAvatarGetAssets failed.
   // With a size of 0 it read its heap's leftovers and crashed most of the
   // time; with a cleared buffer it finds 0 models.
-  constexpr uint32_t kEmptyBufferSize = 0x1000;
-  *result_buffer_size_ptr = kEmptyBufferSize;
-  *gpu_resource_buffer_size_ptr = kEmptyBufferSize;
+  *result_buffer_size_ptr = kEmptyAssetsSize;
+  *gpu_resource_buffer_size_ptr = kEmptyAssetsSize;
 
   return X_STATUS_SUCCESS;
 }
@@ -146,6 +148,16 @@ dword_result_t XamAvatarGetAssets_entry(
     dword_t avatar_component_mask, dword_t flags, lpdword_t result_buffer_ptr,
     lpdword_t gpu_resource_buffer_ptr,
     pointer_t<XAM_OVERLAPPED> overlapped_ptr) {
+  // The result starts with a pointer to the skeleton: how many bones, and
+  // where they are. Kinect Sports follows it for the player picked as main
+  // player, also after a failure, and crashed on a null pointer. Point it at
+  // a skeleton of 0 bones in the second half of the empty buffer.
+  if (result_buffer_ptr) {
+    std::memset(result_buffer_ptr, 0, kEmptyAssetsSize);
+    *result_buffer_ptr =
+        result_buffer_ptr.guest_address() + kEmptyAssetsSize / 2;
+  }
+
   // 58410907 doesn't crash if we return failure.
   if (overlapped_ptr) {
     kernel_state()->CompleteOverlappedImmediateEx(
