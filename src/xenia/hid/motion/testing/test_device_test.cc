@@ -86,4 +86,19 @@ TEST_CASE("The test player can raise a hand above the head",
   }
 }
 
+TEST_CASE("The test player can hold a hand anywhere", "[motion][test_device]") {
+  Body body = TestMotionDevice::PointingPlayer({0.1f, 0.2f, 0.4f});
+  auto shoulder = body.joints[size_t(Joint::kShoulderRight)];
+  auto hand = body.joints[size_t(Joint::kHandRight)];
+  REQUIRE(hand[0] - shoulder[0] == Approx(0.1f));
+  REQUIRE(hand[1] - shoulder[1] == Approx(0.2f));
+  // Nearer the sensor.
+  REQUIRE(shoulder[2] - hand[2] == Approx(0.4f));
+  // It gets there a little at a time, and then stays.
+  auto moved = TestMotionDevice::MoveTowards({0, 0, 0}, {0, 0.1f, 0}, 0.04f);
+  REQUIRE(moved[1] == Approx(0.04f));
+  moved = TestMotionDevice::MoveTowards(moved, {0, 0.1f, 0}, 0.1f);
+  REQUIRE(moved[1] == 0.1f);
+}
+
 }  // namespace xe::hid::motion::test
