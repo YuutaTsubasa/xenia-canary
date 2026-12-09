@@ -152,7 +152,7 @@ bool XTimer::SetNativeTimer(int64_t due_time, uint32_t period_ms,
     uint64_t time = xe::Clock::QueryGuestSystemTime();
     uint32_t time_low = static_cast<uint32_t>(time);
     uint32_t time_high = static_cast<uint32_t>(time >> 32);
-    kernel->Dispatch([dpc_ptr, time_low, time_high]() {
+    kernel->QueueDispatch([dpc_ptr, time_low, time_high]() {
       xboxkrnl::xeKeRunDpc(dpc_ptr, time_low, time_high);
     });
   };

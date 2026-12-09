@@ -638,7 +638,7 @@ void XamApp::AnnounceIdentity(const uint8_t* frame) {
   // sends 0x2B002 from its identity worker, which may hold the locks the
   // callback takes.
   auto kernel_state = kernel_state_;
-  kernel_state_->Dispatch([kernel_state, callback, block]() {
+  kernel_state_->QueueDispatch([kernel_state, callback, block]() {
     auto thread = XThread::GetCurrentThread();
     if (!thread) {
       return;
@@ -723,7 +723,7 @@ void XamApp::TakeEnrollResult(const uint8_t* result) {
   }
   const uint32_t block = identity_block_;
   auto kernel_state = kernel_state_;
-  kernel_state_->Dispatch([kernel_state, callback, block]() {
+  kernel_state_->QueueDispatch([kernel_state, callback, block]() {
     auto thread = XThread::GetCurrentThread();
     if (!thread) {
       return;
