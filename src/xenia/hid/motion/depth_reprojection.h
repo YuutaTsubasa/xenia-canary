@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "xenia/hid/motion/motion_types.h"
 
@@ -37,6 +38,14 @@ namespace motion {
 // Where the target camera is relative to the source: a point p in the
 // source's lens space is rotation * p + translation in the target's.
 // Row-major rotation. The default is "the same place".
+// A box of pixels, its edges included.
+struct PixelArea {
+  int32_t left = 0, top = 0, right = -1, bottom = -1;
+  bool Contains(int32_t x, int32_t y) const {
+    return x >= left && x <= right && y >= top && y <= bottom;
+  }
+};
+
 struct CameraPose {
   std::array<float, 9> rotation = {1, 0, 0, 0, 1, 0, 0, 0, 1};
   std::array<float, 3> translation = {0, 0, 0};
@@ -58,11 +67,12 @@ std::array<float, 2> RayToPixel(const CameraIntrinsics& lens, float x, float y);
 // does not leave a grid of holes. If `source` has colour, the target does
 // too: each pixel the colour of the point that won it (A = 0 where none).
 // If it has finer colour (DepthImage::has_fine_colour), each target pixel a
-// point covers reads its own spot of the colour picture instead.
-DepthImage ReprojectDepth(const DepthImage& source,
-                          const CameraIntrinsics& target_lens,
-                          uint32_t target_width, uint32_t target_height,
-                          const CameraPose& pose = {});
+// point covers reads its own spot of the colour picture instead: everywhere,
+// or with `fine_colour_areas` only inside those boxes, since it is slow.
+DepthImage ReprojectDepth(
+    const DepthImage& source, const CameraIntrinsics& target_lens,
+    uint32_t target_width, uint32_t target_height, const CameraPose& pose = {},
+    const std::vector<PixelArea>* fine_colour_areas = nullptr);
 
 }  // namespace motion
 }  // namespace hid

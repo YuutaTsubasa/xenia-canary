@@ -49,8 +49,9 @@ CameraIntrinsics V1DepthLens();
 // Another device's depth image as the virtual v1 would see it from `pose`
 // (where the v1 stands relative to that device's depth camera): 640x480,
 // through V1DepthLens(), ready for EncodeV1DepthFrame.
-DepthImage ReprojectToV1Depth(const DepthImage& source,
-                              const CameraPose& pose = {});
+DepthImage ReprojectToV1Depth(
+    const DepthImage& source, const CameraPose& pose = {},
+    const std::vector<PixelArea>* fine_colour_areas = nullptr);
 
 // Where a virtual v1 tilted `degrees` above level stands relative to a
 // level camera at the same place: turned about the lens's x axis, so that
@@ -58,6 +59,16 @@ DepthImage ReprojectToV1Depth(const DepthImage& source,
 // ReprojectToV1Depth, so the virtual tilt motor turns the virtual v1's view
 // inside another device's wider picture.
 CameraPose V1TiltPose(float degrees);
+
+// Where the tracked heads in `bodies` (skeleton space, the depth camera's)
+// are in the virtual v1's picture from `pose`: for each, a square
+// `half_metres` out from the head on every side at its distance. Clipped to
+// the picture; heads behind the lens or outside the picture have none. For
+// ReprojectToV1Depth's fine_colour_areas: a title's identity code looks for
+// faces there.
+std::vector<PixelArea> V1HeadAreas(const std::vector<Body>& bodies,
+                                   const CameraPose& pose,
+                                   float half_metres = 0.25f);
 
 // Request code 24's table: one entry per raw depth value 0..8191.
 constexpr size_t kV1DepthTableEntries = 8192;

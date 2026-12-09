@@ -9,10 +9,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 #include "xenia/hid/motion/depth_reprojection.h"
 #include "xenia/hid/motion/virtual_kinect_v1.h"
@@ -195,6 +197,107 @@ TEST_CASE("Finer colour gives each target pixel its own spot",
   };
   REQUIRE(worst(fine) <= 1.5f);
   REQUIRE(worst(coarse) > worst(fine));
+
+  // Limited to boxes: the fine colour inside them, the coarse outside, and
+  // the same depth.
+  std::vector<PixelArea> areas(1);
+  areas[0].left = 300;
+  areas[0].top = 230;
+  areas[0].right = 349;
+  areas[0].bottom = 259;
+  DepthImage boxed = ReprojectToV1Depth(wall, {}, &areas);
+  REQUIRE(boxed.millimetres == fine.millimetres);
+  size_t inside = 0, differs = 0;
+  for (uint32_t y = 0; y < boxed.height; ++y) {
+    for (uint32_t x = 0; x < boxed.width; ++x) {
+      size_t i = (size_t(y) * boxed.width + x) * 4;
+      const DepthImage& want = areas[0].Contains(x, y) ? fine : coarse;
+      if (std::memcmp(&boxed.rgba[i], &want.rgba[i], 4)) {
+        ++differs;
+      }
+      inside += areas[0].Contains(x, y);
+    }
+  }
+  REQUIRE(inside == 50 * 30);
+  REQUIRE(differs == 0);
+  std::vector<PixelArea> none;
+  REQUIRE(ReprojectToV1Depth(wall, {}, &none).rgba == coarse.rgba);
+}
+
+TEST_CASE("Head areas are where the heads are in the v1's picture",
+          "[motion][depth_reprojection]") {
+  std::vector<Body> bodies(3);
+  const size_t head = size_t(Joint::kHead);
+  // Straight ahead, 2.5 m away.
+  bodies[0].joint_states[head] = JointState::kTracked;
+  bodies[0].joints[head] = {0.0f, 0.0f, 2.5f};
+  // Not tracked: no area.
+  bodies[1].joints[head] = {0.5f, 0.0f, 2.0f};
+  // To the player's right and up: the picture's left and up, clipped.
+  bodies[2].joint_states[head] = JointState::kTracked;
+  bodies[2].joints[head] = {1.2f, 0.9f, 2.0f};
+  auto areas = V1HeadAreas(bodies, {}, 0.25f);
+  REQUIRE(areas.size() == 2);
+  // 0.25 m at 2.5 m is 57 pixels.
+  CHECK(areas[0].left == 262);
+  CHECK(areas[0].right == 378);
+  CHECK(areas[0].top == 182);
+  CHECK(areas[0].bottom == 298);
+  CHECK(areas[1].left == 0);
+  CHECK(areas[1].top == 0);
+  CHECK(areas[1].right < 320);
+  CHECK(areas[1].bottom < 240);
+  // Tilting the v1 up moves the head down in its picture.
+  auto tilted = V1HeadAreas(bodies, V1TiltPose(10.0f), 0.25f);
+  REQUIRE(tilted.size() == 2);
+  CHECK(tilted[0].top > areas[0].top + 50);
+}
+
+// Not run by default (hidden tag): how long one Kinect v2 frame takes to
+// become the v1's picture with each kind of colour. Run with
+// xenia-hid-motion-tests "[.benchmark]" -s.
+TEST_CASE("Reprojection time for a Kinect v2 frame",
+          "[.benchmark][motion][depth_reprojection]") {
+  // A wall 3.5 m away with a player-sized box 2.5 m away, and a full HD
+  // colour picture lined up with it.
+  DepthImage frame = DrawScene(3500, 2500, 200, 312, 60, 424);
+  auto picture = std::make_shared<ColourImage>();
+  picture->width = 1920;
+  picture->height = 1080;
+  picture->rgba.resize(size_t(1920) * 1080 * 4);
+  for (size_t i = 0; i < picture->rgba.size(); ++i) {
+    picture->rgba[i] = uint8_t(i * 7 + (i >> 12));
+  }
+  frame.colour_points.resize(frame.millimetres.size() * 2);
+  frame.rgba.assign(frame.millimetres.size() * 4, 200);
+  for (uint32_t y = 0; y < 424; ++y) {
+    for (uint32_t x = 0; x < 512; ++x) {
+      size_t i = size_t(y) * 512 + x;
+      frame.colour_points[i * 2] = 3.0f * x + 192.0f;
+      frame.colour_points[i * 2 + 1] = 2.5f * y + 10.0f;
+    }
+  }
+  frame.colour_image = picture;
+  std::vector<Body> bodies(1);
+  bodies[0].joint_states[size_t(Joint::kHead)] = JointState::kTracked;
+  bodies[0].joints[size_t(Joint::kHead)] = {0.0f, 0.5f, 2.5f};
+  const CameraPose pose = V1TiltPose(-5.0f);
+  const auto heads = V1HeadAreas(bodies, pose);
+  const std::vector<PixelArea> none;
+  auto time = [&](const char* what, const std::vector<PixelArea>* areas) {
+    ReprojectToV1Depth(frame, pose, areas);  // warm up
+    constexpr int kRounds = 30;
+    auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < kRounds; ++i) {
+      ReprojectToV1Depth(frame, pose, areas);
+    }
+    std::chrono::duration<double, std::milli> took =
+        std::chrono::steady_clock::now() - start;
+    WARN(what << ": " << took.count() / kRounds << " ms a frame");
+  };
+  time("fine colour everywhere", nullptr);
+  time("fine colour around the head", &heads);
+  time("no fine colour", &none);
 }
 
 TEST_CASE("Points behind the target camera are dropped",
