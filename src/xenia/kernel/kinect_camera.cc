@@ -516,14 +516,20 @@ bool KinectCamera::FillDepthRead(uint32_t block) {
     // down at the floor when the title tilts it; the device does not move,
     // but its picture is taller than the v1's, so the virtual v1 can look
     // further down inside it.
-    reprojected_ = hid::motion::ReprojectToV1Depth(
-        frame_.depth, hid::motion::V1TiltPose(float(filled_angle_)));
+    // The device's full colour picture is slow to read (on a tester's PC
+    // 30 to 60 ms a frame, so the title got far fewer than 30 frames a
+    // second); it is read only around the heads, where the title's identity
+    // code looks for faces. Elsewhere the colour is the depth pixels' own.
+    const auto pose = hid::motion::V1TiltPose(float(filled_angle_));
+    const auto head_areas = hid::motion::V1HeadAreas(frame_.bodies, pose);
+    reprojected_ =
+        hid::motion::ReprojectToV1Depth(frame_.depth, pose, &head_areas);
     depth = &reprojected_;
     if (frame_.depth.has_fine_colour() && !fine_colour_logged_) {
       fine_colour_logged_ = true;
       XELOGI(
-          "Kinect camera: the game's colour picture now comes from the "
-          "device's {}x{} colour picture",
+          "Kinect camera: around the heads the game's colour picture now "
+          "comes from the device's {}x{} colour picture",
           frame_.depth.colour_image->width, frame_.depth.colour_image->height);
     }
   }
