@@ -139,6 +139,9 @@ void KinectV2Device::SetStatus(MotionDeviceState state, std::string reason) {
 
 void KinectV2Device::CaptureMain() {
   xe::threading::set_name("Kinect v2");
+  // Short work for each frame, which must not wait for a busy title's
+  // threads: the SDK only keeps the newest frame.
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   // The runtime is a COM library; this thread is the only one that uses it.
   HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 

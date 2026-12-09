@@ -385,6 +385,9 @@ void KinectCamera::StartWorker() {
   worker_->set_can_debugger_suspend(true);
   worker_->set_name("Kinect Camera");
   worker_->Create();
+  // A few milliseconds for each frame, which must not wait for a busy
+  // title's threads: then the title misses frames.
+  worker_->thread()->set_priority(threading::ThreadPriority::kAboveNormal);
 }
 
 void KinectCamera::WorkerMain() {
