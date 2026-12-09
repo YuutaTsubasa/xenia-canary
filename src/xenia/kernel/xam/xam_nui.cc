@@ -668,11 +668,6 @@ dword_result_t XamCacheCloseFile_entry(lpvoid_t record, dword_t flags) {
 }
 DECLARE_XAM_EXPORT1(XamCacheCloseFile, kNone, kStub);
 
-dword_result_t XamCacheReset_entry(dword_t cache_type) {
-  return X_ERROR_SUCCESS;
-}
-DECLARE_XAM_EXPORT1(XamCacheReset, kNone, kStub);
-
 struct X_NUI_PLAYER_ENGAGEMENT_UPDATE {
   uint8_t data[0x1C];
 };

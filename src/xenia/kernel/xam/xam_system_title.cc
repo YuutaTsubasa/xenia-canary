@@ -197,60 +197,16 @@ DECLARE_XAM_EXPORT1(XamLrcKeyboardApplyTextChange, kNone, kStub);
 
 // -- Kinect. Report no camera rather than a broken one. ----------------------
 
-dword_result_t XamNuiCameraElevationSetAngle_entry(dword_t angle) {
-  return X_ERROR_DEVICE_NOT_CONNECTED;
-}
-DECLARE_XAM_EXPORT1(XamNuiCameraElevationSetAngle, kNone, kStub);
-
-dword_result_t XamNuiCameraElevationStopMovement_entry() {
-  return X_ERROR_DEVICE_NOT_CONNECTED;
-}
-DECLARE_XAM_EXPORT1(XamNuiCameraElevationStopMovement, kNone, kStub);
-
-dword_result_t XamNuiCameraRememberFloor_entry(dword_t a) {
-  return X_ERROR_DEVICE_NOT_CONNECTED;
-}
-DECLARE_XAM_EXPORT1(XamNuiCameraRememberFloor, kNone, kStub);
-
-dword_result_t XamNuiCameraTiltReportStatus_entry(dword_t a, dword_t b) {
-  return X_ERROR_DEVICE_NOT_CONNECTED;
-}
-DECLARE_XAM_EXPORT1(XamNuiCameraTiltReportStatus, kNone, kStub);
-
 dword_result_t XamNuiSkeletonScoreUpdate_entry(dword_t a, dword_t b) {
   return X_ERROR_DEVICE_NOT_CONNECTED;
 }
 DECLARE_XAM_EXPORT1(XamNuiSkeletonScoreUpdate, kNone, kStub);
-
-dword_result_t XamUserNuiGetEnrollmentIndex_entry(dword_t user_index,
-                                                  lpdword_t out_index) {
-  if (out_index) {
-    *out_index = 0xFFFFFFFF;
-  }
-  return X_ERROR_DEVICE_NOT_CONNECTED;
-}
-DECLARE_XAM_EXPORT1(XamUserNuiGetEnrollmentIndex, kNone, kStub);
 
 dword_result_t XamShowNuiMarketplaceUI_entry(dword_t a, dword_t b, dword_t c,
                                              dword_t d) {
   return X_ERROR_DEVICE_NOT_CONNECTED;
 }
 DECLARE_XAM_EXPORT1(XamShowNuiMarketplaceUI, kUI, kStub);
-
-dword_result_t XamReadBiometricData_entry(dword_t a, lpvoid_t buffer,
-                                          dword_t size, lpdword_t out_size) {
-  if (out_size) {
-    *out_size = 0;
-  }
-  return X_ERROR_FUNCTION_FAILED;
-}
-DECLARE_XAM_EXPORT1(XamReadBiometricData, kNone, kStub);
-
-dword_result_t XamWriteBiometricData_entry(dword_t a, lpvoid_t buffer,
-                                           dword_t size) {
-  return X_ERROR_FUNCTION_FAILED;
-}
-DECLARE_XAM_EXPORT1(XamWriteBiometricData, kNone, kStub);
 
 static std::filesystem::path CacheEntryPath(uint32_t cache_id, uint32_t hash,
                                             const char* name) {
@@ -358,22 +314,6 @@ dword_result_t XamCacheDeleteFile_entry(dword_t cache_id, dword_t flags,
                                            : X_ERROR_FILE_NOT_FOUND;
 }
 DECLARE_XAM_EXPORT1(XamCacheDeleteFile, kFileSystem, kImplemented);
-
-dword_result_t XamCacheOpenFile_entry(lpvoid_t name, dword_t flags,
-                                      lpdword_t out_handle) {
-  // The handle-based half of the API. Nothing in the dashboard's tile path
-  // uses it; the fetch/store pair above is what it calls.
-  if (out_handle) {
-    *out_handle = 0;
-  }
-  return X_ERROR_FUNCTION_FAILED;
-}
-DECLARE_XAM_EXPORT1(XamCacheOpenFile, kFileSystem, kStub);
-
-dword_result_t XamCacheCloseFile_entry(dword_t handle) {
-  return X_ERROR_SUCCESS;
-}
-DECLARE_XAM_EXPORT1(XamCacheCloseFile, kFileSystem, kStub);
 
 dword_result_t XamCacheReset_entry(dword_t cache_id) {
   auto* emulator = kernel_state()->emulator();
