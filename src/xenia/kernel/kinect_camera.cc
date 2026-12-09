@@ -460,6 +460,7 @@ void KinectCamera::WorkerMain() {
       block = depth_reads_.front();
       depth_reads_.pop_front();
     }
+    const auto fill_start = Clock::now();
     if (FillDepthRead(block)) {
       // A colour frame first: the title pairs the newest colour frame with
       // the next depth frame it gets.
@@ -471,9 +472,10 @@ void KinectCamera::WorkerMain() {
           colour_reads_.pop_front();
         }
       }
+      uint32_t colour_bytes = colour_block ? FillColourRead(colour_block) : 0;
+      fill_time_since_report_ += Clock::now() - fill_start;
       if (colour_block) {
-        CompleteRead(colour_block, X_STATUS_SUCCESS,
-                     FillColourRead(colour_block));
+        CompleteRead(colour_block, X_STATUS_SUCCESS, colour_bytes);
       }
       ReportDepth(now);
       ReportTilt();
@@ -586,6 +588,7 @@ void KinectCamera::ReportDepth(Clock::time_point now) {
   }
   if (first_depth_at_ == Clock::time_point()) {
     first_depth_at_ = now;
+    reported_device_frame_ = frame_.number;
   }
   ++frames_since_report_;
   if (now - first_depth_at_ < kDepthReportInterval * (depth_reports_ + 1)) {
@@ -594,15 +597,22 @@ void KinectCamera::ReportDepth(Clock::time_point now) {
   ++depth_reports_;
   auto summary = hid::motion::SummarizeDepth(*title_depth_);
   XELOGI(
-      "Kinect camera: depth report {}/{}: {} frames in the last {} s; the "
+      "Kinect camera: depth report {}/{}: {} frames in the last {} s (the "
+      "device made {}; {:.1f} ms each to turn into the game's pictures); the "
       "game's picture has a reading in {}% of pixels, nearest {} mm, middle "
       "{} mm, {} pixels nearer than 3 m",
       depth_reports_, kDepthReports, frames_since_report_,
       std::chrono::duration_cast<std::chrono::seconds>(kDepthReportInterval)
           .count(),
+      frame_.number - reported_device_frame_,
+      std::chrono::duration<double, std::milli>(fill_time_since_report_)
+              .count() /
+          frames_since_report_,
       int(summary.with_reading * 100.0f + 0.5f), summary.nearest_mm,
       summary.middle_mm, summary.nearer_than_3m);
   frames_since_report_ = 0;
+  fill_time_since_report_ = {};
+  reported_device_frame_ = frame_.number;
   ReportHead();
   SaveDepthPicture(*title_depth_, fmt::format("{:02}_game", depth_reports_));
   if (title_depth_ != &frame_.depth) {

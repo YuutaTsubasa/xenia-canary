@@ -155,6 +155,9 @@ class KinectCamera {
   std::chrono::steady_clock::time_point first_depth_at_ = {};
   uint32_t depth_reports_ = 0;
   uint32_t frames_since_report_ = 0;
+  // What making those frames took, and the device's frame number back then.
+  std::chrono::steady_clock::duration fill_time_since_report_ = {};
+  uint64_t reported_device_frame_ = 0;
   // Worker-only, for ReportTilt: the motor angle the last picture was made
   // at, the one before it, and how many frames went at that one.
   int32_t filled_angle_ = 0;
