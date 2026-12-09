@@ -147,7 +147,11 @@ DECLARE_XAM_EXPORT1(XamXlfsNotifyContentDeletion, kNone, kStub);
 
 dword_result_t XamXStudioRequest_entry(dword_t a, dword_t b, dword_t c,
                                        dword_t d) {
-  return X_ERROR_FUNCTION_FAILED;
+  // An HRESULT: a Kinect title's camera wrapper sends its request here first
+  // and goes to PsCamDeviceRequest only if the answer is negative.
+  // X_ERROR_FUNCTION_FAILED (0x1F) is positive, so it took that as an answer
+  // and never started the camera.
+  return X_E_FAIL;
 }
 DECLARE_XAM_EXPORT1(XamXStudioRequest, kNone, kStub);
 
