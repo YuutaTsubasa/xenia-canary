@@ -478,6 +478,7 @@ void KinectCamera::WorkerMain() {
       uint32_t colour_bytes = colour_block ? FillColourRead(colour_block) : 0;
       fill_time_since_report_ += Clock::now() - fill_start;
       if (colour_block) {
+        ++colour_frames_since_report_;
         CompleteRead(colour_block, X_STATUS_SUCCESS, colour_bytes);
       }
       ReportDepth(now);
@@ -601,19 +602,21 @@ void KinectCamera::ReportDepth(Clock::time_point now) {
   auto summary = hid::motion::SummarizeDepth(*title_depth_);
   XELOGI(
       "Kinect camera: depth report {}/{}: {} frames in the last {} s (the "
-      "device made {}; {:.1f} ms each to turn into the game's pictures); the "
+      "device made {}; {} with a colour frame; {:.1f} ms each to turn into "
+      "the game's pictures); the "
       "game's picture has a reading in {}% of pixels, nearest {} mm, middle "
       "{} mm, {} pixels nearer than 3 m",
       depth_reports_, kDepthReports, frames_since_report_,
       std::chrono::duration_cast<std::chrono::seconds>(kDepthReportInterval)
           .count(),
-      frame_.number - reported_device_frame_,
+      frame_.number - reported_device_frame_, colour_frames_since_report_,
       std::chrono::duration<double, std::milli>(fill_time_since_report_)
               .count() /
           frames_since_report_,
       int(summary.with_reading * 100.0f + 0.5f), summary.nearest_mm,
       summary.middle_mm, summary.nearer_than_3m);
   frames_since_report_ = 0;
+  colour_frames_since_report_ = 0;
   fill_time_since_report_ = {};
   reported_device_frame_ = frame_.number;
   ReportHead();
