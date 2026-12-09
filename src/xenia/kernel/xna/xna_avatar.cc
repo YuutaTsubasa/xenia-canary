@@ -20,6 +20,8 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <span>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -135,6 +137,112 @@ bool ReadPackageFile(const std::filesystem::path& package,
   }
   out->resize(read);
   return !out->empty();
+}
+
+// A game's own copy of the Avatar update. Without one installed the catalogue
+// is empty and every player is drawn as a black shape, but some discs carry
+// the pack: Kinect titles with a system update have the system package at
+// $SystemUpdate/FFFE07DF00000002, and Kinect Sports has a package of its own,
+// AvatarAssetPack. The idea and the two disc paths come from dcwestra's
+// xenia-edge (edge-linux, src/xenia/kernel/xam/avatar_assets.cc,
+// BSD-licensed).
+bool ReadGuestFile(std::string_view path, std::vector<uint8_t>* out) {
+  vfs::File* file = nullptr;
+  vfs::FileAction action;
+  if (kernel_state()->file_system()->OpenFile(
+          nullptr, path, vfs::FileDisposition::kOpen,
+          vfs::FileAccess::kGenericRead, false, true, &file, &action) !=
+          X_STATUS_SUCCESS ||
+      !file) {
+    return false;
+  }
+  out->resize(static_cast<size_t>(file->entry()->size()));
+  size_t read = 0;
+  const X_STATUS status =
+      file->ReadSync(std::span<uint8_t>(out->data(), out->size()), 0, &read);
+  file->Destroy();
+  return XSUCCEEDED(status) && read == out->size() && !out->empty();
+}
+
+// Puts the running disc's pack where the catalogue looks, unpacked, once per
+// title, and only when no pack is installed: a real Avatar update installed
+// later is never replaced by a disc's smaller copy.
+void InstallAvatarPackFromDisc(const std::filesystem::path& content_root) {
+  static std::mutex mutex;
+  static uint32_t checked_title = 0;
+  std::lock_guard<std::mutex> lock(mutex);
+  const uint32_t title_id = kernel_state()->title_id();
+  if (!title_id || title_id == checked_title) {
+    return;
+  }
+  checked_title = title_id;
+  const std::filesystem::path toc_path = avatar::CatalogPath(content_root);
+  const std::filesystem::path package = toc_path.parent_path();
+  std::error_code ec;
+  if (std::filesystem::exists(package, ec)) {
+    return;
+  }
+  static const char* const kDiscPacks[] = {
+      "game:\\$SystemUpdate\\FFFE07DF00000002",
+      "game:\\AvatarAssetPack",
+  };
+  for (const char* disc_path : kDiscPacks) {
+    std::vector<uint8_t> data;
+    if (!ReadGuestFile(disc_path, &data)) {
+      continue;
+    }
+    std::vector<uint8_t> toc;
+    // A package starts with its signature type; anything else is taken as a
+    // bare table of contents, which the catalogue checks below.
+    const bool is_package =
+        data.size() >= 4 && (!std::memcmp(data.data(), "CON ", 4) ||
+                             !std::memcmp(data.data(), "LIVE", 4) ||
+                             !std::memcmp(data.data(), "PIRS", 4));
+    if (!is_package) {
+      toc = std::move(data);
+    } else {
+      // A package: read it from a host copy, as installed packages are.
+      const std::filesystem::path temporary =
+          package.parent_path() / "FFFE07DF00000002.disc";
+      std::filesystem::create_directories(package.parent_path(), ec);
+      bool written = false;
+      if (FILE* f = xe::filesystem::OpenFile(temporary, "wb")) {
+        written = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+        written = std::fclose(f) == 0 && written;
+      }
+      const bool read = written && ReadPackageFile(temporary,
+                                                   "AvatarAssetPack.toc", &toc);
+      std::filesystem::remove(temporary, ec);
+      if (!read) {
+        XELOGW("[xna] avatar: {} has no AvatarAssetPack.toc", disc_path);
+        continue;
+      }
+    }
+    avatar::Catalog check;
+    if (!check.Load(std::vector<uint8_t>(toc))) {
+      XELOGW("[xna] avatar: the pack in {} is not usable", disc_path);
+      continue;
+    }
+    std::filesystem::create_directories(package, ec);
+    const std::filesystem::path temporary = package / "AvatarAssetPack.toc.tmp";
+    bool written = false;
+    if (FILE* f = xe::filesystem::OpenFile(temporary, "wb")) {
+      written = std::fwrite(toc.data(), 1, toc.size(), f) == toc.size();
+      written = std::fclose(f) == 0 && written;
+    }
+    if (written) {
+      std::filesystem::rename(temporary, toc_path, ec);
+      written = !ec;
+    }
+    if (written) {
+      XELOGI("[xna] avatar: installed the Avatar asset pack from {}",
+             disc_path);
+    } else {
+      XELOGW("[xna] avatar: could not install the Avatar asset pack from {}",
+             disc_path);
+    }
+    return;
+  }
 }
 
 // Every item the scan accepted, in the order it found them. Written once
@@ -300,6 +408,9 @@ avatar::Catalog* XnaAvatarCatalog() {
   auto* emulator = state ? state->emulator() : nullptr;
   if (!emulator) {
     return nullptr;
+  }
+  if (state->title_id()) {
+    InstallAvatarPackFromDisc(emulator->content_root());
   }
   avatar::Catalog* catalog =
       avatar::SharedCatalog(emulator->content_root(), ReadPackageFile);
