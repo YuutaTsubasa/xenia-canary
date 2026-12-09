@@ -28,10 +28,11 @@ CameraIntrinsics V1DepthLens() {
   return lens;
 }
 
-DepthImage ReprojectToV1Depth(const DepthImage& source,
-                              const CameraPose& pose) {
+DepthImage ReprojectToV1Depth(
+    const DepthImage& source, const CameraPose& pose,
+    const std::vector<PixelArea>* fine_colour_areas) {
   return ReprojectDepth(source, V1DepthLens(), kV1DepthWidth, kV1DepthHeight,
-                        pose);
+                        pose, fine_colour_areas);
 }
 
 CameraPose V1TiltPose(float degrees) {
@@ -42,6 +43,44 @@ CameraPose V1TiltPose(float degrees) {
   CameraPose pose;
   pose.rotation = {1, 0, 0, 0, c, s, 0, -s, c};
   return pose;
+}
+
+std::vector<PixelArea> V1HeadAreas(const std::vector<Body>& bodies,
+                                   const CameraPose& pose, float half_metres) {
+  std::vector<PixelArea> areas;
+  const CameraIntrinsics lens = V1DepthLens();
+  const auto& r = pose.rotation;
+  const auto& t = pose.translation;
+  for (const Body& body : bodies) {
+    const size_t head = size_t(Joint::kHead);
+    if (body.joint_states[head] == JointState::kNotTracked) {
+      continue;
+    }
+    // Skeleton space (+x the player's right, +y up) to lens space (+x the
+    // picture's right, +y down), then where the v1 stands.
+    const auto& joint = body.joints[head];
+    const float px = -joint[0], py = -joint[1], pz = joint[2];
+    const float x = r[0] * px + r[1] * py + r[2] * pz + t[0];
+    const float y = r[3] * px + r[4] * py + r[5] * pz + t[1];
+    const float z = r[6] * px + r[7] * py + r[8] * pz + t[2];
+    if (z <= 0.1f) {
+      continue;
+    }
+    const float u = lens.focal_x * x / z + lens.centre_x;
+    const float v = lens.focal_y * y / z + lens.centre_y;
+    const float half = half_metres * lens.focal_x / z;
+    PixelArea area;
+    area.left = std::max(0, int32_t(std::floor(u - half)));
+    area.top = std::max(0, int32_t(std::floor(v - half)));
+    area.right =
+        std::min(int32_t(kV1DepthWidth) - 1, int32_t(std::ceil(u + half)));
+    area.bottom =
+        std::min(int32_t(kV1DepthHeight) - 1, int32_t(std::ceil(v + half)));
+    if (area.left <= area.right && area.top <= area.bottom) {
+      areas.push_back(area);
+    }
+  }
+  return areas;
 }
 
 void FillV1DepthTable(std::span<uint16_t, kV1DepthTableEntries> table) {

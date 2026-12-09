@@ -185,7 +185,8 @@ std::array<float, 2> RayToPixel(const CameraIntrinsics& lens, float x,
 DepthImage ReprojectDepth(const DepthImage& source,
                           const CameraIntrinsics& target_lens,
                           uint32_t target_width, uint32_t target_height,
-                          const CameraPose& pose) {
+                          const CameraPose& pose,
+                          const std::vector<PixelArea>* fine_colour_areas) {
   DepthImage target;
   target.width = target_width;
   target.height = target_height;
@@ -209,10 +210,22 @@ DepthImage ReprojectDepth(const DepthImage& source,
   };
   static thread_local std::vector<Winner> winner_memory;
   Winner* winners = nullptr;
-  if (with_colour && with_fine_colour) {
+  if (with_colour && with_fine_colour &&
+      !(fine_colour_areas && fine_colour_areas->empty())) {
     winner_memory.resize(target.millimetres.size());
     winners = winner_memory.data();
   }
+  auto fine_here = [&](int32_t x, int32_t y) {
+    if (!fine_colour_areas) {
+      return true;
+    }
+    for (const PixelArea& area : *fine_colour_areas) {
+      if (area.Contains(x, y)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const size_t pixel_count = size_t(source.width) * source.height;
   if (source.millimetres.size() != pixel_count || !target_lens.valid()) {
@@ -297,7 +310,7 @@ DepthImage ReprojectDepth(const DepthImage& source,
               // With finer colour, each target pixel of the footprint reads
               // its own spot: its offset from (u, v), in source pixels. The
               // target's axes run the source's way (only a tilt between).
-              if (winners) {
+              if (winners && fine_here(tx, ty)) {
                 float step = span > 0.0f && std::isfinite(span) ? span : 1.0f;
                 winners[cell_index] = {sx, sy, sx + (tx + 0.5f - u) / step,
                                        sy + (ty + 0.5f - v) / step};
@@ -312,15 +325,34 @@ DepthImage ReprojectDepth(const DepthImage& source,
     }
   }
   if (winners) {
-    for (size_t i = 0; i < target.millimetres.size(); ++i) {
+    auto read_fine = [&](size_t i) {
       if (!target.millimetres[i]) {
-        continue;
+        return;
       }
       const Winner& won = winners[i];
       uint8_t* to = &target.rgba[i * 4];
       if (!FineColour(source, won.sx, won.sy, won.fx, won.fy, to)) {
         size_t from = size_t(won.sy) * source.width + won.sx;
         std::memcpy(to, &source.rgba[from * 4], 4);
+      }
+    };
+    if (!fine_colour_areas) {
+      for (size_t i = 0; i < target.millimetres.size(); ++i) {
+        read_fine(i);
+      }
+    } else {
+      // Only the boxes' pixels have a winner noted. Where boxes overlap, a
+      // pixel is read twice, to the same colour.
+      for (const PixelArea& area : *fine_colour_areas) {
+        int32_t left = std::max(area.left, 0);
+        int32_t right = std::min(area.right, int32_t(target_width) - 1);
+        int32_t top = std::max(area.top, 0);
+        int32_t bottom = std::min(area.bottom, int32_t(target_height) - 1);
+        for (int32_t y = top; y <= bottom; ++y) {
+          for (int32_t x = left; x <= right; ++x) {
+            read_fine(size_t(y) * target_width + x);
+          }
+        }
       }
     }
   }
