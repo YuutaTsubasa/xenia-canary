@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace xe {
 namespace hid {
@@ -47,17 +48,25 @@ bool SampleColour(const ColourImage& image, float x, float y, uint8_t* out) {
   uint32_t x0 = uint32_t(x), y0 = uint32_t(y);
   uint32_t x1 = std::min(x0 + 1, image.width - 1);
   uint32_t y1 = std::min(y0 + 1, image.height - 1);
-  float ax = x - float(x0), ay = y - float(y0);
-  auto at = [&](uint32_t px, uint32_t py) {
-    return &image.rgba[(size_t(py) * image.width + px) * 4];
+  // In whole numbers, two channels at a time: this runs for every pixel of
+  // every frame. The four weights add up to 256, so each channel's sum fits
+  // the 16 bits it has.
+  uint32_t ax = uint32_t((x - float(x0)) * 16.0f + 0.5f);
+  uint32_t ay = uint32_t((y - float(y0)) * 16.0f + 0.5f);
+  const uint8_t* pixels = image.rgba.data();
+  uint32_t even = 0x00800080, odd = 0x00800080;  // a half, to round
+  auto add = [&](uint32_t px, uint32_t py, uint32_t weight) {
+    uint32_t pixel;
+    std::memcpy(&pixel, pixels + (size_t(py) * image.width + px) * 4, 4);
+    even += (pixel & 0x00FF00FF) * weight;
+    odd += ((pixel >> 8) & 0x00FF00FF) * weight;
   };
-  const uint8_t *p00 = at(x0, y0), *p10 = at(x1, y0), *p01 = at(x0, y1),
-                *p11 = at(x1, y1);
-  for (int c = 0; c < 3; ++c) {
-    float top = p00[c] + (p10[c] - p00[c]) * ax;
-    float bottom = p01[c] + (p11[c] - p01[c]) * ax;
-    out[c] = uint8_t(std::clamp(top + (bottom - top) * ay + 0.5f, 0.0f, 255.0f));
-  }
+  add(x0, y0, (16 - ax) * (16 - ay));
+  add(x1, y0, ax * (16 - ay));
+  add(x0, y1, (16 - ax) * ay);
+  add(x1, y1, ax * ay);
+  uint32_t mixed = ((even >> 8) & 0x00FF00FF) | (odd & 0xFF00FF00);
+  std::memcpy(out, &mixed, 4);
   out[3] = 255;
   return true;
 }
@@ -75,8 +84,33 @@ bool FineColour(const DepthImage& source, uint32_t sx, uint32_t sy, float fx,
   // Stay within one pixel of the point's own.
   fx = std::clamp(fx, float(sx) - 1.0f, float(sx) + 1.0f);
   fy = std::clamp(fy, float(sy) - 1.0f, float(sy) + 1.0f);
-  int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+  // Rounded down; neither is below -1.
+  int x0 = int(fx + 1.0f) - 1, y0 = int(fy + 1.0f) - 1;
   float ax = fx - float(x0), ay = fy - float(y0);
+  // Nearly every pixel: all four neighbours on the same surface. Their
+  // places mixed without a branch for each; if one has no place, the sum is
+  // not finite, and the slower way below leaves it out.
+  if (x0 >= 0 && y0 >= 0 && x0 + 1 < int(source.width) &&
+      y0 + 1 < int(source.height)) {
+    const size_t n = size_t(y0) * source.width + x0;
+    const uint16_t* near_mm = &source.millimetres[n];
+    const uint16_t* below_mm = near_mm + source.width;
+    // A missing reading (0) is too far from mm unless mm is tiny as well.
+    auto off = [mm](uint16_t other) { return std::abs(int(other) - mm); };
+    int farthest = std::max(std::max(off(near_mm[0]), off(near_mm[1])),
+                            std::max(off(below_mm[0]), off(below_mm[1])));
+    if (farthest <= tolerance && mm > tolerance) {
+      const float* a = &source.colour_points[n * 2];
+      const float* b = a + size_t(source.width) * 2;
+      float w00 = (1.0f - ax) * (1.0f - ay), w10 = ax * (1.0f - ay);
+      float w01 = (1.0f - ax) * ay, w11 = ax * ay;
+      float x = w00 * a[0] + w10 * a[2] + w01 * b[0] + w11 * b[2];
+      float y = w00 * a[1] + w10 * a[3] + w01 * b[1] + w11 * b[3];
+      if (std::abs(x) + std::abs(y) < 1e9f) {
+        return SampleColour(*source.colour_image, x, y, out);
+      }
+    }
+  }
   float weight_sum = 0.0f, place_x = 0.0f, place_y = 0.0f;
   for (int j = 0; j < 2; ++j) {
     for (int i = 0; i < 2; ++i) {
@@ -90,8 +124,10 @@ bool FineColour(const DepthImage& source, uint32_t sx, uint32_t sy, float fx,
       int n_mm = source.millimetres[n];
       float cx = source.colour_points[n * 2];
       float cy = source.colour_points[n * 2 + 1];
-      if (!n_mm || std::abs(n_mm - mm) > tolerance || !std::isfinite(cx) ||
-          !std::isfinite(cy)) {
+      // The last part is "not finite" (the SDK's "no place" is minus
+      // infinity) without a function call; true for NaN too.
+      if (!n_mm || std::abs(n_mm - mm) > tolerance ||
+          !(std::abs(cx) + std::abs(cy) < 1e9f)) {
         continue;
       }
       weight_sum += weight;
@@ -161,6 +197,21 @@ DepthImage ReprojectDepth(const DepthImage& source,
   const bool with_fine_colour = source.has_fine_colour();
   if (with_colour) {
     target.rgba.assign(target.millimetres.size() * 4, 0);
+  }
+  // Reading the fine colour is slow, and several points can land on a target
+  // pixel before the nearest one does. So note who won each pixel and where
+  // on its surface the pixel looks, and read each colour once at the end.
+  // Only filled in for pixels with a depth. Kept between frames: it is 5 MB,
+  // and fresh memory that size is slow to touch.
+  struct Winner {
+    uint32_t sx, sy;
+    float fx, fy;
+  };
+  static thread_local std::vector<Winner> winner_memory;
+  Winner* winners = nullptr;
+  if (with_colour && with_fine_colour) {
+    winner_memory.resize(target.millimetres.size());
+    winners = winner_memory.data();
   }
 
   const size_t pixel_count = size_t(source.width) * source.height;
@@ -246,16 +297,30 @@ DepthImage ReprojectDepth(const DepthImage& source,
               // With finer colour, each target pixel of the footprint reads
               // its own spot: its offset from (u, v), in source pixels. The
               // target's axes run the source's way (only a tilt between).
-              uint8_t* to = &target.rgba[cell_index * 4];
-              float step = span > 0.0f && std::isfinite(span) ? span : 1.0f;
-              if (!with_fine_colour ||
-                  !FineColour(source, sx, sy, sx + (tx + 0.5f - u) / step,
-                              sy + (ty + 0.5f - v) / step, to)) {
-                std::memcpy(to, &source.rgba[index * 4], 4);
+              if (winners) {
+                float step = span > 0.0f && std::isfinite(span) ? span : 1.0f;
+                winners[cell_index] = {sx, sy, sx + (tx + 0.5f - u) / step,
+                                       sy + (ty + 0.5f - v) / step};
+              } else {
+                std::memcpy(&target.rgba[cell_index * 4],
+                            &source.rgba[index * 4], 4);
               }
             }
           }
         }
+      }
+    }
+  }
+  if (winners) {
+    for (size_t i = 0; i < target.millimetres.size(); ++i) {
+      if (!target.millimetres[i]) {
+        continue;
+      }
+      const Winner& won = winners[i];
+      uint8_t* to = &target.rgba[i * 4];
+      if (!FineColour(source, won.sx, won.sy, won.fx, won.fy, to)) {
+        size_t from = size_t(won.sy) * source.width + won.sx;
+        std::memcpy(to, &source.rgba[from * 4], 4);
       }
     }
   }
