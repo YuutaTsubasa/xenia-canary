@@ -9,7 +9,9 @@
 
 #include "xenia/hid/motion/kinect_v2_device.h"
 
+#include <atomic>
 #include <chrono>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -205,6 +207,9 @@ void KinectV2Device::CaptureMain() {
     std::vector<uint16_t> depth(size_t(width) * height);
     // The newest colour picture. Frames share it rather than copy it.
     std::shared_ptr<ColourImage> colour;
+    // Pictures to use again once nobody else holds them: each is 8 MB, too
+    // much to allocate and clear 30 times a second.
+    std::vector<std::shared_ptr<ColourImage>> colour_pool;
     std::vector<float> colour_points(size_t(width) * height * 2);
     bool colour_logged = false;
     std::vector<float> rays;
@@ -258,7 +263,19 @@ void KinectV2Device::CaptureMain() {
         ComPtr<kinect20::IColorFrame> colour_frame;
         if (SUCCEEDED(colour_reader->AcquireLatestFrame(&colour_frame)) &&
             colour_frame) {
-          auto picture = std::make_shared<ColourImage>();
+          std::shared_ptr<ColourImage> picture;
+          for (const auto& pooled : colour_pool) {
+            if (pooled.use_count() == 1) {
+              // Pairs with the other thread letting go of the picture.
+              std::atomic_thread_fence(std::memory_order_acquire);
+              picture = pooled;
+              break;
+            }
+          }
+          if (!picture) {
+            picture = std::make_shared<ColourImage>();
+            colour_pool.push_back(picture);
+          }
           picture->width = uint32_t(colour_width);
           picture->height = uint32_t(colour_height);
           picture->rgba.resize(size_t(colour_width) * colour_height * 4);
