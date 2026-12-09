@@ -660,6 +660,19 @@ X_RESULT BuildAvatarAssets(const uint8_t* metadata, size_t metadata_size,
   avatar::Catalog* catalog = xe::kernel::xna::XnaAvatarCatalog();
   if (!catalog) {
     XELOGW("XamAvatarGetAssets: the Avatar update is not installed");
+    // Kinect Sports follows the skeleton pointer at the start of the result
+    // for the player picked as main player, also when this call failed, and
+    // crashed on the null it finds in the buffer it cleared. Point it at a
+    // skeleton of 0 bones instead, and the title skips it.
+    uint8_t* result = result_guest
+                          ? kernel_memory()->TranslateVirtual<uint8_t*>(
+                                result_guest)
+                          : nullptr;
+    if (result) {
+      constexpr uint32_t kEmptySkeletonAt = 0x20;
+      std::memset(result, 0, kEmptySkeletonAt + kSkeletonBytes);
+      Put32(result, result_guest + kEmptySkeletonAt);
+    }
     return X_E_FAIL;
   }
   {
