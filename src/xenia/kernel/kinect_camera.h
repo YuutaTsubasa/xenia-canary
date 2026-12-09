@@ -155,6 +155,8 @@ class KinectCamera {
   std::chrono::steady_clock::time_point first_depth_at_ = {};
   uint32_t depth_reports_ = 0;
   uint32_t frames_since_report_ = 0;
+  // Of those, how many came with a colour frame.
+  uint32_t colour_frames_since_report_ = 0;
   // What making those frames took, and the device's frame number back then.
   std::chrono::steady_clock::duration fill_time_since_report_ = {};
   uint64_t reported_device_frame_ = 0;
