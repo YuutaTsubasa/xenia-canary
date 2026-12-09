@@ -1893,8 +1893,35 @@ bool Catalog::Load(std::vector<uint8_t> data) {
   }
   const uint32_t version = Be32(data.data() + 0x18);
   const uint32_t count = Be32(data.data() + 0x1C);
-  const uint32_t locales = version >= 2 ? Be32(data.data() + 0x28) : 13;
-  const size_t first = version >= 2 ? 0x30 : 0x28;
+  uint32_t locales = version >= 2 ? Be32(data.data() + 0x28) : 13;
+  size_t first = version >= 2 ? 0x30 : 0x28;
+  // How many records of a layout point at an STRB block: the layout that is
+  // right for the pack finds nearly all of them, a wrong one almost none.
+  const auto blobs_found = [&](size_t at, uint32_t names) {
+    const size_t row = 8 + 0xB4 + 4 * size_t(names) + 8;
+    if (!names || names > 64 || !count || count > 100000 ||
+        at + size_t(count) * row > data.size()) {
+      return size_t(0);
+    }
+    size_t found = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+      const size_t blob_at = at + size_t(i) * row + 8 + 0xB4 + 4 * size_t(names);
+      const uint32_t blob = Be32(data.data() + blob_at);
+      if (blob && size_t(blob) + 4 <= data.size() &&
+          std::memcmp(data.data() + blob, "STRB", 4) == 0) {
+        ++found;
+      }
+    }
+    return found;
+  };
+  // Kinect Sports' own copy of the pack (AvatarAssetPack on its disc) says
+  // version 2 but is laid out like version 1: records from 0x28, 13 names
+  // each. Read as version 2, only 20 of its 1282 records had their asset, and
+  // every player was built from nothing.
+  if (version >= 2 && blobs_found(0x28, 13) > blobs_found(first, locales)) {
+    locales = 13;
+    first = 0x28;
+  }
   const size_t stride = 8 + 0xB4 + 4 * size_t(locales) + 8;
   if (!locales || locales > 64 || !count || count > 100000 ||
       first + size_t(count) * stride > data.size()) {
