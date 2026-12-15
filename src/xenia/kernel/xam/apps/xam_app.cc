@@ -558,9 +558,18 @@ void XamApp::ReportTracking(const uint8_t* frame) {
 // 0x2B002 frame is a signed-in player, as a console's XAM does once it has
 // recognised someone's face (docs/kinect-pscam.md section 14). The frame
 // holds the title's 6 skeletons at +48, 448 bytes each: tracking state at
-// +0 (2 = tracked) and tracking id at +4. The title's callback takes 0x2C006
-// with {tracking id, identity entry, flags}; with flags 0 it picks a free
-// entry itself. Each new tracking id is announced once.
+// +0 (2 = tracked), tracking id at +4 and identity entry at +8. The title's
+// callback takes 0x2C006 with {tracking id, identity entry, flags}.
+//
+// The order follows dsons/xenia-kinect2 (BSD-3-Clause,
+// src/xenia/kernel/xam/xam_nui.cc), whose Kinect Sports: Season Two signs
+// the player in. The title's NUI library starts its own identify job (entry
+// -4) on a new player, and an enrollment sent over it is lost when that job
+// ends (-5, as in every #421 log). So: cancel that job first (0x2C00E
+// {tracking id}) and wait a frame; then give entry 0 to the signed-in player,
+// have the title read whose each entry is (0x2C00F), and enroll the player
+// into entry 0 (0x2C006 {tracking id, 0, 0x20}; flag 0x20: into that entry,
+// which must already belong to someone).
 void XamApp::AnnounceIdentity(const uint8_t* frame) {
   const uint32_t callback = identity_callback_;
   if (!cvars::motion_sign_in_first_user || !callback ||
@@ -571,7 +580,12 @@ void XamApp::AnnounceIdentity(const uint8_t* frame) {
   constexpr uint32_t kSkeletonBytes = 448;
   constexpr uint32_t kSkeletonTracked = 2;
   constexpr uint32_t kSteadyFrames = 30;  // about a second
+  constexpr int32_t kIdentifying = -4;    // the title's own job is running
+  constexpr uint32_t kEnrollEntry = 0;
+  constexpr uint32_t kEnrollIntoEntry = 0x20;
   uint32_t tracking_id = 0;
+  int32_t entry = -1;
+  bool cancel = false;
   {
     // Decide under the lock, but queue the callback after letting go of it:
     // Dispatch takes the kernel's global lock.
@@ -619,30 +633,77 @@ void XamApp::AnnounceIdentity(const uint8_t* frame) {
     if (++steady_frames_ < kSteadyFrames) {
       return;
     }
-    identified_tracking_id_ = tracking_id;
-    missing_frames_ = 0;
+    for (uint32_t i = 0; i < kSkeletons; ++i) {
+      const uint8_t* skeleton = frame + 48 + i * kSkeletonBytes;
+      if (xe::load_and_swap<uint32_t>(skeleton) == kSkeletonTracked &&
+          xe::load_and_swap<uint32_t>(skeleton + 4) == tracking_id) {
+        entry = xe::load_and_swap<int32_t>(skeleton + 8);
+      }
+    }
+    if (entry == kIdentifying && cancelled_tracking_id_ != tracking_id) {
+      cancelled_tracking_id_ = tracking_id;
+      cancel = true;
+    } else {
+      identified_tracking_id_ = tracking_id;
+      missing_frames_ = 0;
+    }
   }
   if (!identity_block_) {
     identity_block_ = memory_->SystemHeapAlloc(16);
   }
   const uint32_t block = identity_block_;
-  auto* words = memory_->TranslateVirtual<xe::be<uint32_t>*>(block);
-  words[0] = tracking_id;
-  words[1] = 0;  // identity entry: unused with flags 0
-  words[2] = 0;  // flags
+  auto kernel_state = kernel_state_;
+  if (cancel) {
+    XELOGI(
+        "XamApp: the title is identifying skeleton {:08X} on its own; "
+        "cancelling that first (0x2C00E)",
+        tracking_id);
+    kernel_state_->QueueDispatch([kernel_state, callback, block,
+                                  tracking_id]() {
+      auto thread = XThread::GetCurrentThread();
+      if (!thread) {
+        return;
+      }
+      auto* words =
+          kernel_state->memory()->TranslateVirtual<xe::be<uint32_t>*>(block);
+      words[0] = tracking_id;
+      words[1] = 0;
+      words[2] = 0;
+      words[3] = 0;
+      uint64_t args[] = {0x0002C00E, block};
+      uint64_t result = kernel_state->processor()->Execute(
+          thread->thread_state(), callback, args, xe::countof(args));
+      XELOGI("XamApp: the identity callback answered {:08X} to the cancel",
+             uint32_t(result));
+    });
+    return;
+  }
+  kernel_state_->nui()->SetEntryUser(kEnrollEntry, 0);
   XELOGI(
       "XamApp: told the title's Kinect identity callback that skeleton {:08X} "
-      "is the signed-in player",
-      tracking_id);
+      "(entry {}) is the signed-in player, into entry {}",
+      tracking_id, entry, kEnrollEntry);
   // On the kernel's dispatch thread, a guest thread of its own: the title
   // sends 0x2B002 from its identity worker, which may hold the locks the
   // callback takes.
-  auto kernel_state = kernel_state_;
-  kernel_state_->QueueDispatch([kernel_state, callback, block]() {
+  kernel_state_->QueueDispatch([kernel_state, callback, block,
+                                tracking_id]() {
     auto thread = XThread::GetCurrentThread();
     if (!thread) {
       return;
     }
+    auto* words =
+        kernel_state->memory()->TranslateVirtual<xe::be<uint32_t>*>(block);
+    words[0] = 0;
+    words[1] = 0;
+    words[2] = 0;
+    words[3] = 0;
+    uint64_t reread[] = {0x0002C00F, block};
+    kernel_state->processor()->Execute(thread->thread_state(), callback,
+                                       reread, xe::countof(reread));
+    words[0] = tracking_id;
+    words[1] = kEnrollEntry;
+    words[2] = kEnrollIntoEntry;
     uint64_t args[] = {0x0002C006, block};
     uint64_t result = kernel_state->processor()->Execute(
         thread->thread_state(), callback, args, xe::countof(args));
@@ -677,6 +738,7 @@ void XamApp::RetryAnnounce(uint32_t tracking_id) {
     return;
   }
   identified_tracking_id_ = 0;
+  cancelled_tracking_id_ = 0;  // cancel its identify job again if it runs
   announce_wait_frames_ = kWaitFrames;
   XELOGI(
       "XamApp: will tell the title about skeleton {:08X} again in {} frames "
