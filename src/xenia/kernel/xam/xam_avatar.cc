@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <mutex>
@@ -36,6 +37,13 @@ DEFINE_bool(allow_avatar_initialization, false,
             "Only set true when testing Avatar games. Certain games may crash "
             "due to requirement of full avatar implementation.",
             "Kernel");
+
+DEFINE_string(avatar_off_titles, "4D5308ED",
+              "Title IDs (hex, comma separated) that are told the Avatar "
+              "update is missing even when it is installed, so they run "
+              "without avatars as before. 4D5308ED is Kinect Adventures, "
+              "which overflows its stack right after getting its avatars.",
+              "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -76,6 +84,28 @@ static void WriteAvatarMetadata(
   }
 }
 
+// True when avatar_off_titles names this title.
+static bool AvatarsOffForTitle(uint32_t title_id) {
+  const std::string& list = cvars::avatar_off_titles;
+  size_t at = 0;
+  while (at < list.size()) {
+    size_t end = list.find_first_of(", ;", at);
+    if (end == std::string::npos) {
+      end = list.size();
+    }
+    if (end > at) {
+      const std::string item = list.substr(at, end - at);
+      char* stop = nullptr;
+      const unsigned long value = std::strtoul(item.c_str(), &stop, 16);
+      if (stop && *stop == '\0' && value == title_id) {
+        return true;
+      }
+    }
+    at = end + 1;
+  }
+  return false;
+}
+
 // Start/End
 dword_result_t XamAvatarInitialize_entry(dword_t version,
                                          dword_t coordinate_system,
@@ -86,6 +116,13 @@ dword_result_t XamAvatarInitialize_entry(dword_t version,
   SetAvatarCoordinateSystem(coordinate_system);
   if (kernel_state()->title_id() == kAvatarEditorID) {
     return X_STATUS_SUCCESS;
+  }
+  if (AvatarsOffForTitle(kernel_state()->title_id())) {
+    XELOGW(
+        "XamAvatarInitialize: avatars are off for title {:08X} "
+        "(avatar_off_titles)",
+        kernel_state()->title_id());
+    return ~0u;
   }
   if (cvars::allow_avatar_initialization ||
       xe::kernel::xna::XnaAvatarCatalog()) {
