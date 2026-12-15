@@ -58,6 +58,8 @@ class XamApp : public App {
   // (0x2C003) come from different threads.
   std::mutex identity_mutex_;
   uint32_t identified_tracking_id_ = 0;
+  // The skeleton whose own identify job was last cancelled (0x2C00E).
+  uint32_t cancelled_tracking_id_ = 0;
   // Frames the announced skeleton has been missing, and the skeleton waiting
   // to be announced with the frames it has been tracked in a row.
   uint32_t missing_frames_ = 0;
