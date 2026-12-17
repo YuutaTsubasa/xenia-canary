@@ -76,12 +76,33 @@ enum PsCamState : uint32_t {
 };
 
 // A frame read's block (section 4): +20 callback, +24 stream, +28 buffer,
-// +32 buffer length, +40 where the frame number goes. As word indices:
+// +32 buffer length, +40 where the frame information goes. As word indices:
 constexpr size_t kReadCallback = 5;
 constexpr size_t kReadStream = 6;
 constexpr size_t kReadBuffer = 7;
 constexpr size_t kReadLength = 8;
 constexpr size_t kReadInfo = 10;
+
+// The frame information a read points to: the frame number at +0 and, at
+// +8, the time the frame was taken in milliseconds (big-endian 64-bit). The
+// title's NUI library copies that time into its image and skeleton frames,
+// and games time gestures by how much it moves between frames: Kinect
+// Sports: Season Two skips every gesture update while it stays the same, so
+// "Raise hand above head to start" never saw the hand go up. Found by
+// dsons/xenia-kinect2 (BSD-3-Clause,
+// src/xenia/kernel/xboxkrnl/xboxkrnl_nui_camera.cc).
+void WriteFrameInfo(Memory* memory, uint32_t info, uint32_t frame_number,
+                    uint64_t capture_ms) {
+  auto* bytes = memory->TranslateVirtual<uint8_t*>(info);
+  xe::store_and_swap<uint32_t>(bytes, frame_number);
+  xe::store_and_swap<uint64_t>(bytes + 8, capture_ms);
+}
+
+uint64_t CaptureMilliseconds() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
 // A colour-settings request's block (code 35, section 2): +20 callback, as
 // in a frame read, and +24 where the driver puts the number it gave these
 // settings. Colour frames carry that number (a byte at +44 of their read)
@@ -539,8 +560,10 @@ bool KinectCamera::FillDepthRead(uint32_t block) {
           *depth, std::span<uint8_t>(buffer, words[kReadLength]))) {
     return false;
   }
+  ++frame_number_;
+  frame_capture_ms_ = CaptureMilliseconds();
   if (uint32_t info = words[kReadInfo]) {
-    *memory->TranslateVirtual<xe::be<uint32_t>*>(info) = ++frame_number_;
+    WriteFrameInfo(memory, info, frame_number_, frame_capture_ms_);
   }
   return true;
 }
@@ -578,7 +601,7 @@ uint32_t KinectCamera::FillColourRead(uint32_t block) {
     XELOGI("Kinect camera: colour frames now show the device's picture");
   }
   if (uint32_t info = words[kReadInfo]) {
-    *memory->TranslateVirtual<xe::be<uint32_t>*>(info) = frame_number_;
+    WriteFrameInfo(memory, info, frame_number_, frame_capture_ms_);
   }
   memory->TranslateVirtual<uint8_t*>(block)[kColourSettingsByte] =
       settings_number_;

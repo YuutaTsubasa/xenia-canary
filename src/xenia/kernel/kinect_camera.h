@@ -109,6 +109,9 @@ class KinectCamera {
   hid::motion::SensorFrame frame_;
   uint64_t delivered_frame_ = 0;
   uint32_t frame_number_ = 0;
+  // When the last depth frame was taken (milliseconds, steady clock); colour
+  // frames carry the same time.
+  uint64_t frame_capture_ms_ = 0;
   // Worker-only: the number given to the newest colour settings (code 35).
   uint8_t settings_number_ = 0;
   // The exposure and gains the newest colour settings put in force, both
