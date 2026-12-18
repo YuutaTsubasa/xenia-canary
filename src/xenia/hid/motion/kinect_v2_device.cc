@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -217,6 +218,8 @@ void KinectV2Device::CaptureMain() {
     bool colour_logged = false;
     std::vector<float> rays;
     uint64_t frame_number = 0;
+    // Our clock when the sensor's was 0.
+    std::optional<std::chrono::steady_clock::time_point> sensor_clock_start;
     bool running = false;
     const auto started = std::chrono::steady_clock::now();
     while (!stopping_) {
@@ -253,6 +256,7 @@ void KinectV2Device::CaptureMain() {
       }
       if (!running) {
         running = true;
+        sensor_clock_start.reset();  // it may have started again
         XELOGI("Motion capture: the Kinect v2 is ready, {} s after start",
                std::chrono::duration_cast<std::chrono::seconds>(
                    std::chrono::steady_clock::now() - started)
@@ -299,6 +303,20 @@ void KinectV2Device::CaptureMain() {
         std::this_thread::sleep_for(kFramePollInterval);
         continue;
       }
+      // When the sensor took it, by the sensor's own clock (it counts 100 ns
+      // steps): frames are 33 ms apart there, while the time they reach this
+      // thread also depends on what else the computer is doing.
+      auto captured_at = std::chrono::steady_clock::now();
+      kinect20::TimeSpan sensor_time = 0;
+      if (SUCCEEDED(frame->get_RelativeTime(&sensor_time)) && sensor_time > 0) {
+        const auto on_sensor =
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::nanoseconds(int64_t(sensor_time) * 100));
+        if (!sensor_clock_start) {
+          sensor_clock_start = captured_at - on_sensor;
+        }
+        captured_at = *sensor_clock_start + on_sensor;
+      }
       if (body_reader) {
         // Body frames come with the depth frames; keep the newest people.
         ComPtr<kinect20::IBodyFrame> body_frame;
@@ -335,7 +353,7 @@ void KinectV2Device::CaptureMain() {
       }
       std::lock_guard<std::mutex> guard(lock_);
       newest_.number = ++frame_number;
-      newest_.captured_at = std::chrono::steady_clock::now();
+      newest_.captured_at = captured_at;
       newest_.depth.width = uint32_t(width);
       newest_.depth.height = uint32_t(height);
       newest_.depth.lens = {};  // the rays say where each pixel looks

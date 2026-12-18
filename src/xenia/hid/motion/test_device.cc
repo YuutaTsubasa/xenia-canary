@@ -116,7 +116,9 @@ bool TestMotionDevice::GetNewestFrame(SensorFrame& frame) {
   }
   frame = SensorFrame();
   frame.number = number;
-  frame.captured_at = now;
+  // When it was due, not when it was asked for: a camera's frames are evenly
+  // spaced.
+  frame.captured_at = opened_at_ + (number - 1) * kFrameInterval;
   frame.depth = DrawSyntheticDepth(&player, room);
   frame.bodies.push_back(player);
   // The drawn floor, in skeleton space: y = -sensor_height.
