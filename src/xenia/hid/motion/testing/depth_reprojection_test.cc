@@ -298,6 +298,119 @@ TEST_CASE("Reprojection time for a Kinect v2 frame",
   time("fine colour everywhere", nullptr);
   time("fine colour around the head", &heads);
   time("no fine colour", &none);
+
+  // What the camera does now: the table, then both of the title's frames.
+  DepthRemap remap;
+  DepthImage seen;
+  std::vector<uint8_t> depth_out(kV1DepthFrameBytes);
+  std::vector<uint8_t> colour_out(kV1ColourFrameBytes);
+  auto time_table = [&](const char* what, auto&& one_frame) {
+    auto first = std::chrono::steady_clock::now();
+    one_frame();
+    auto start = std::chrono::steady_clock::now();
+    constexpr int kRounds = 100;
+    for (int i = 0; i < kRounds; ++i) {
+      one_frame();
+    }
+    std::chrono::duration<double, std::milli> took =
+        std::chrono::steady_clock::now() - start;
+    std::chrono::duration<double, std::milli> once = start - first;
+    WARN(what << ": " << took.count() / kRounds << " ms a frame, the first "
+              << once.count() << " ms");
+  };
+  time_table("table, fine colour around the head", [&]() {
+    remap.Apply(frame, V1DepthLens(), kV1DepthWidth, kV1DepthHeight,
+                pose.rotation, &heads, seen);
+  });
+  time_table("encoding depth and colour", [&]() {
+    EncodeV1DepthFrame(seen, depth_out);
+    EncodeV1ColourFrame(seen, colour_out);
+    ScaleV1ColourFrame(colour_out, 2.86f);
+  });
+}
+
+TEST_CASE("The table gives a turned camera's depths without holes",
+          "[motion][depth_reprojection]") {
+  const CameraPose pose = V1TiltPose(-10.0f);
+  DepthRemap remap;
+  DepthImage fast;
+  REQUIRE(remap.Apply(DrawScene(2500), V1DepthLens(), kV1DepthWidth,
+                      kV1DepthHeight, pose.rotation, nullptr, fast));
+  const DepthImage slow = ReprojectToV1Depth(DrawScene(2500), pose);
+  REQUIRE(fast.width == kV1DepthWidth);
+  REQUIRE(fast.height == kV1DepthHeight);
+  size_t holes = 0, off = 0;
+  for (size_t i = 0; i < slow.millimetres.size(); ++i) {
+    if (!slow.millimetres[i]) {
+      continue;
+    }
+    if (!fast.millimetres[i]) {
+      ++holes;  // the old way spreads a pixel past the edge of the view
+    } else if (std::abs(int(fast.millimetres[i]) - slow.millimetres[i]) > 8) {
+      ++off;
+    }
+  }
+  REQUIRE(holes <= 2 * kV1DepthWidth);
+  REQUIRE(off == 0);
+  for (uint32_t y = 100; y < 380; ++y) {
+    for (uint32_t x = 100; x < 540; ++x) {
+      REQUIRE(At(fast, x, y) != 0);
+    }
+  }
+}
+
+TEST_CASE("The table follows the turn, the depth and the rays",
+          "[motion][depth_reprojection]") {
+  DepthRemap remap;
+  DepthImage seen;
+  auto look = [&](const DepthImage& source, float degrees) {
+    return remap.Apply(source, V1DepthLens(), kV1DepthWidth, kV1DepthHeight,
+                       V1TiltPose(degrees).rotation, nullptr, seen);
+  };
+  REQUIRE(look(DrawScene(2000), 0.0f));
+  REQUIRE(At(seen, 320, 240) == 2000);
+  REQUIRE(look(DrawScene(3000), 0.0f));  // the same table, a new frame
+  REQUIRE(At(seen, 320, 240) == 3000);
+  REQUIRE(look(DrawScene(3000), -20.0f));
+  const uint16_t turned = At(seen, 320, 240);
+  REQUIRE(turned != 3000);
+  REQUIRE(look(DrawScene(3000), 0.0f));
+  REQUIRE(At(seen, 320, 240) == 3000);
+
+  // Rays of their own, one of them missing.
+  DepthImage rayed = DrawScene(1500);
+  for (uint32_t y = 0; y < rayed.height; ++y) {
+    for (uint32_t x = 0; x < rayed.width; ++x) {
+      auto ray = PixelToRay(rayed.lens, x + 0.5f, y + 0.5f);
+      rayed.rays.push_back(ray[0]);
+      rayed.rays.push_back(ray[1]);
+    }
+  }
+  rayed.rays[0] = NAN;
+  REQUIRE(look(rayed, 0.0f));
+  REQUIRE(At(seen, 320, 240) == 1500);
+
+  // Nothing says where its pixels look.
+  DepthImage blind = DrawScene(1500);
+  blind.lens = {};
+  REQUIRE_FALSE(look(blind, 0.0f));
+  REQUIRE(At(seen, 320, 240) == 0);
+}
+
+TEST_CASE("The table does not widen the nearer surface",
+          "[motion][depth_reprojection]") {
+  // 40 pixels of 365 across: 62.6 at the v1's 571.26.
+  const DepthImage source = DrawScene(3000, 1500, 236, 276, 100, 300);
+  DepthRemap remap;
+  DepthImage seen;
+  REQUIRE(remap.Apply(source, V1DepthLens(), kV1DepthWidth, kV1DepthHeight,
+                      CameraPose().rotation, nullptr, seen));
+  int wide = 0;
+  for (uint32_t x = 0; x < kV1DepthWidth; ++x) {
+    wide += At(seen, x, 240) == 1500;
+  }
+  REQUIRE(wide >= 62);
+  REQUIRE(wide <= 64);
 }
 
 TEST_CASE("Points behind the target camera are dropped",

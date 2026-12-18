@@ -543,8 +543,9 @@ bool KinectCamera::FillDepthRead(uint32_t block) {
     // code looks for faces. Elsewhere the colour is the depth pixels' own.
     const auto pose = hid::motion::V1TiltPose(float(filled_angle_));
     const auto head_areas = hid::motion::V1HeadAreas(frame_.bodies, pose);
-    reprojected_ =
-        hid::motion::ReprojectToV1Depth(frame_.depth, pose, &head_areas);
+    remap_.Apply(frame_.depth, hid::motion::V1DepthLens(),
+                 hid::motion::kV1DepthWidth, hid::motion::kV1DepthHeight,
+                 pose.rotation, &head_areas, reprojected_);
     depth = &reprojected_;
     if (frame_.depth.has_fine_colour() && !fine_colour_logged_) {
       fine_colour_logged_ = true;

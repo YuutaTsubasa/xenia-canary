@@ -359,6 +359,178 @@ DepthImage ReprojectDepth(const DepthImage& source,
   return target;
 }
 
+bool DepthRemap::UpToDate(const DepthImage& source,
+                          const CameraIntrinsics& target_lens,
+                          uint32_t target_width, uint32_t target_height,
+                          const std::array<float, 9>& rotation) const {
+  // Compared as bytes, so that a ray that is not a number equals itself.
+  return !cells_.empty() && source.width == source_width_ &&
+         source.height == source_height_ && target_width == target_width_ &&
+         target_height == target_height_ && rotation == rotation_ &&
+         !std::memcmp(&target_lens, &target_lens_, sizeof(target_lens)) &&
+         !std::memcmp(&source.lens, &source_lens_, sizeof(source.lens)) &&
+         source.rays.size() == rays_.size() &&
+         (rays_.empty() || !std::memcmp(source.rays.data(), rays_.data(),
+                                        rays_.size() * sizeof(float)));
+}
+
+void DepthRemap::Build(const DepthImage& source,
+                       const CameraIntrinsics& target_lens,
+                       uint32_t target_width, uint32_t target_height,
+                       const std::array<float, 9>& rotation) {
+  source_width_ = source.width;
+  source_height_ = source.height;
+  target_width_ = target_width;
+  target_height_ = target_height;
+  source_lens_ = source.lens;
+  target_lens_ = target_lens;
+  rotation_ = rotation;
+  rays_ = source.rays;
+  cells_.assign(size_t(target_width) * target_height, Cell());
+
+  const size_t source_count = size_t(source.width) * source.height;
+  const bool have_rays = source.rays.size() == source_count * 2;
+  const auto& r = rotation;
+  // Where each source pixel lands, at any depth.
+  struct Landing {
+    float u, v, depth_scale;  // depth_scale 0: nowhere
+  };
+  std::vector<Landing> landings(source_count, Landing{0.0f, 0.0f, 0.0f});
+  for (uint32_t sy = 0; sy < source.height; ++sy) {
+    for (uint32_t sx = 0; sx < source.width; ++sx) {
+      const size_t index = size_t(sy) * source.width + sx;
+      std::array<float, 2> ray =
+          have_rays ? std::array<float, 2>{source.rays[index * 2],
+                                           source.rays[index * 2 + 1]}
+                    : PixelToRay(source.lens, sx + 0.5f, sy + 0.5f);
+      if (!std::isfinite(ray[0]) || !std::isfinite(ray[1])) {
+        continue;
+      }
+      const float x = r[0] * ray[0] + r[1] * ray[1] + r[2];
+      const float y = r[3] * ray[0] + r[4] * ray[1] + r[5];
+      const float z = r[6] * ray[0] + r[7] * ray[1] + r[8];
+      if (z <= 0.01f) {
+        continue;  // behind or beside the target camera
+      }
+      landings[index] = {target_lens.focal_x * x / z + target_lens.centre_x,
+                         target_lens.focal_y * y / z + target_lens.centre_y, z};
+    }
+  }
+  // Each target pixel sees the source pixel that lands nearest its centre.
+  std::vector<float> nearest(cells_.size(), INFINITY);
+  for (uint32_t sy = 0; sy < source.height; ++sy) {
+    for (uint32_t sx = 0; sx < source.width; ++sx) {
+      const size_t index = size_t(sy) * source.width + sx;
+      const Landing& at = landings[index];
+      if (at.depth_scale == 0.0f) {
+        continue;
+      }
+      // How far apart neighbouring source pixels land.
+      float span = 1.0f;
+      const size_t beside = sx + 1 < source.width ? index + 1 : index - 1;
+      if (source.width > 1 && landings[beside].depth_scale != 0.0f) {
+        span = std::clamp(std::abs(landings[beside].u - at.u), 0.25f, 8.0f);
+      }
+      // A little over half of that leaves no gaps between them.
+      const float reach = std::max(0.75f * span, 0.75f);
+      const int x0 = std::max(0, int(std::ceil(at.u - reach - 0.5f)));
+      const int y0 = std::max(0, int(std::ceil(at.v - reach - 0.5f)));
+      const int x1 = std::min(int(target_width) - 1,
+                              int(std::floor(at.u + reach - 0.5f)));
+      const int y1 = std::min(int(target_height) - 1,
+                              int(std::floor(at.v + reach - 0.5f)));
+      for (int ty = y0; ty <= y1; ++ty) {
+        for (int tx = x0; tx <= x1; ++tx) {
+          const float du = tx + 0.5f - at.u, dv = ty + 0.5f - at.v;
+          const size_t cell = size_t(ty) * target_width + tx;
+          const float distance = du * du + dv * dv;
+          if (distance < nearest[cell]) {
+            nearest[cell] = distance;
+            cells_[cell] = {int32_t(index), at.depth_scale, sx + du / span,
+                            sy + dv / span};
+          }
+        }
+      }
+    }
+  }
+}
+
+bool DepthRemap::Apply(const DepthImage& source,
+                       const CameraIntrinsics& target_lens,
+                       uint32_t target_width, uint32_t target_height,
+                       const std::array<float, 9>& rotation,
+                       const std::vector<PixelArea>* fine_colour_areas,
+                       DepthImage& target) {
+  const size_t target_count = size_t(target_width) * target_height;
+  target.width = target_width;
+  target.height = target_height;
+  target.lens = target_lens;
+  target.millimetres.resize(target_count);
+  const bool with_colour = source.has_colour();
+  target.rgba.resize(with_colour ? target_count * 4 : 0);
+
+  const size_t source_count = size_t(source.width) * source.height;
+  if (!source_count || source.millimetres.size() != source_count ||
+      !target_lens.valid() ||
+      (source.rays.size() != source_count * 2 && !source.lens.valid())) {
+    std::fill(target.millimetres.begin(), target.millimetres.end(),
+              uint16_t(0));
+    std::fill(target.rgba.begin(), target.rgba.end(), uint8_t(0));
+    return false;
+  }
+  if (!UpToDate(source, target_lens, target_width, target_height, rotation)) {
+    Build(source, target_lens, target_width, target_height, rotation);
+  }
+
+  for (size_t i = 0; i < target_count; ++i) {
+    const Cell& cell = cells_[i];
+    const uint16_t mm = cell.source >= 0 ? source.millimetres[cell.source] : 0;
+    target.millimetres[i] =
+        uint16_t(std::min(mm * cell.depth_scale + 0.5f, 65535.0f));
+  }
+  if (!with_colour) {
+    return true;
+  }
+  // A pixel without a depth reading keeps its colour, if the device saw one.
+  for (size_t i = 0; i < target_count; ++i) {
+    const Cell& cell = cells_[i];
+    uint32_t colour = 0;
+    if (cell.source >= 0) {
+      std::memcpy(&colour, &source.rgba[size_t(cell.source) * 4], 4);
+    }
+    std::memcpy(&target.rgba[i * 4], &colour, 4);
+  }
+  if (!source.has_fine_colour()) {
+    return true;
+  }
+  const PixelArea everywhere = {0, 0, int32_t(target_width) - 1,
+                                int32_t(target_height) - 1};
+  auto read_area = [&](const PixelArea& area) {
+    const int32_t right = std::min(area.right, everywhere.right);
+    const int32_t bottom = std::min(area.bottom, everywhere.bottom);
+    for (int32_t y = std::max(area.top, 0); y <= bottom; ++y) {
+      for (int32_t x = std::max(area.left, 0); x <= right; ++x) {
+        const size_t i = size_t(y) * target_width + x;
+        const Cell& cell = cells_[i];
+        if (cell.source >= 0) {
+          // Leaves the depth pixel's own colour when it has no finer one.
+          FineColour(source, uint32_t(cell.source) % source.width,
+                     uint32_t(cell.source) / source.width, cell.fx, cell.fy,
+                     &target.rgba[i * 4]);
+        }
+      }
+    }
+  };
+  if (!fine_colour_areas) {
+    read_area(everywhere);
+  } else {
+    for (const PixelArea& area : *fine_colour_areas) {
+      read_area(area);
+    }
+  }
+  return true;
+}
+
 }  // namespace motion
 }  // namespace hid
 }  // namespace xe

@@ -10,6 +10,7 @@
 #include "xenia/hid/motion/virtual_kinect_v1.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -168,16 +169,25 @@ void ScaleV1ColourFrame(std::span<uint8_t> frame, float brightness) {
   if (!(brightness >= 0.0f) || std::abs(brightness - 1.0f) < 1.0f / 512) {
     return;
   }
+  // Every possible byte once, then a look-up for each of the frame's.
+  std::array<uint8_t, 256> scaled;
+  for (int i = 0; i < 256; ++i) {
+    scaled[i] = ToByte(i * brightness);
+  }
   if (frame.size() == kV1ColourFrameBytes * 2) {
     // U Y0 V Y1: even bytes are chroma, odd bytes luma.
+    std::array<uint8_t, 256> chroma;
+    for (int i = 0; i < 256; ++i) {
+      chroma[i] = ToByte(128.0f + (i - 128.0f) * brightness);
+    }
     for (size_t i = 0; i < frame.size(); i += 2) {
-      frame[i] = ToByte(128.0f + (frame[i] - 128.0f) * brightness);
-      frame[i + 1] = ToByte(frame[i + 1] * brightness);
+      frame[i] = chroma[frame[i]];
+      frame[i + 1] = scaled[frame[i + 1]];
     }
     return;
   }
   for (uint8_t& value : frame) {
-    value = ToByte(value * brightness);
+    value = scaled[value];
   }
 }
 

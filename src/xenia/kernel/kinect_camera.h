@@ -20,6 +20,7 @@
 #include <string>
 
 #include "xenia/base/byte_order.h"
+#include "xenia/hid/motion/depth_reprojection.h"
 #include "xenia/hid/motion/motion_types.h"
 #include "xenia/hid/motion/virtual_tilt.h"
 #include "xenia/kernel/xobject.h"
@@ -154,6 +155,7 @@ class KinectCamera {
   // device's own or reprojected_), when depth started and how many frames
   // went since the last report.
   hid::motion::DepthImage reprojected_;
+  hid::motion::DepthRemap remap_;
   const hid::motion::DepthImage* title_depth_ = nullptr;
   std::chrono::steady_clock::time_point first_depth_at_ = {};
   uint32_t depth_reports_ = 0;
