@@ -397,20 +397,48 @@ TEST_CASE("The table follows the turn, the depth and the rays",
   REQUIRE(At(seen, 320, 240) == 0);
 }
 
-TEST_CASE("The table does not widen the nearer surface",
+TEST_CASE("The table gives the same picture as ReprojectDepth",
           "[motion][depth_reprojection]") {
-  // 40 pixels of 365 across: 62.6 at the v1's 571.26.
-  const DepthImage source = DrawScene(3000, 1500, 236, 276, 100, 300);
-  DepthRemap remap;
-  DepthImage seen;
-  REQUIRE(remap.Apply(source, V1DepthLens(), kV1DepthWidth, kV1DepthHeight,
-                      CameraPose().rotation, nullptr, seen));
-  int wide = 0;
-  for (uint32_t x = 0; x < kV1DepthWidth; ++x) {
-    wide += At(seen, x, 240) == 1500;
+  // A thin arm in front of a wall, every source pixel its own colour, some
+  // without a reading; with a lens and with a ray table.
+  DepthImage source = DrawScene(3000, 1500, 236, 243, 100, 300);
+  for (uint32_t i = 0; i < source.millimetres.size(); ++i) {
+    if (i % 97 == 0) {
+      source.millimetres[i] = 0;
+    }
+    source.rgba.insert(source.rgba.end(),
+                       {uint8_t(i), uint8_t(i >> 8), uint8_t(i >> 16), 255});
   }
-  REQUIRE(wide >= 62);
-  REQUIRE(wide <= 64);
+  DepthImage rayed = source;
+  for (uint32_t y = 0; y < rayed.height; ++y) {
+    for (uint32_t x = 0; x < rayed.width; ++x) {
+      auto ray = PixelToRay(rayed.lens, x + 0.5f, y + 0.5f);
+      rayed.rays.push_back(ray[0]);
+      rayed.rays.push_back(ray[1]);
+    }
+  }
+  DepthRemap remap;
+  for (const DepthImage* picture : {&source, &rayed}) {
+    for (float degrees : {0.0f, -10.0f, 20.0f, -27.0f}) {
+      const CameraPose pose = V1TiltPose(degrees);
+      DepthImage fast;
+      REQUIRE(remap.Apply(*picture, V1DepthLens(), kV1DepthWidth,
+                          kV1DepthHeight, pose.rotation, nullptr, fast));
+      const DepthImage slow = ReprojectToV1Depth(*picture, pose);
+      size_t depth_off = 0, colour_off = 0;
+      for (size_t i = 0; i < slow.millimetres.size(); ++i) {
+        const int a = fast.millimetres[i], b = slow.millimetres[i];
+        depth_off += !a != !b || std::abs(a - b) > 1;
+        colour_off += b && std::memcmp(&fast.rgba[i * 4], &slow.rgba[i * 4], 4);
+      }
+      // A point may fall on the other side of a pixel's edge by rounding, and
+      // two points 1 mm apart may change places.
+      INFO(degrees << " degrees, depth " << depth_off << ", colour "
+                   << colour_off);
+      CHECK(depth_off <= slow.millimetres.size() / 500);
+      CHECK(colour_off <= slow.millimetres.size() / 50);
+    }
+  }
 }
 
 TEST_CASE("Points behind the target camera are dropped",
