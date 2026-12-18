@@ -74,6 +74,48 @@ DepthImage ReprojectDepth(
     uint32_t target_width, uint32_t target_height, const CameraPose& pose = {},
     const std::vector<PixelArea>* fine_colour_areas = nullptr);
 
+// The same for a target camera in the source's own place, only turned. Then
+// which source pixel a target pixel sees does not depend on the depth there,
+// so it is worked out once and each frame is a table look-up: many times
+// faster than ReprojectDepth, and a nearer surface's edge does not spread
+// over the pixels beside it.
+class DepthRemap {
+ public:
+  // Writes into `target`, whose memory is used again. Works the table out
+  // again when the source's rays or lens, the target or the turn changed.
+  // False, with a picture without readings, if `source` has neither usable
+  // rays nor a lens.
+  bool Apply(const DepthImage& source, const CameraIntrinsics& target_lens,
+             uint32_t target_width, uint32_t target_height,
+             const std::array<float, 9>& rotation,
+             const std::vector<PixelArea>* fine_colour_areas,
+             DepthImage& target);
+
+ private:
+  struct Cell {
+    int32_t source = -1;  // the source pixel's index, -1: outside its view
+    float depth_scale = 0.0f;  // target depth / source depth
+    // Where in the source picture the target pixel looks (pixel centres at
+    // whole numbers).
+    float fx = 0.0f, fy = 0.0f;
+  };
+
+  bool UpToDate(const DepthImage& source, const CameraIntrinsics& target_lens,
+                uint32_t target_width, uint32_t target_height,
+                const std::array<float, 9>& rotation) const;
+  void Build(const DepthImage& source, const CameraIntrinsics& target_lens,
+             uint32_t target_width, uint32_t target_height,
+             const std::array<float, 9>& rotation);
+
+  std::vector<Cell> cells_;
+  // What cells_ was made for.
+  uint32_t source_width_ = 0, source_height_ = 0;
+  uint32_t target_width_ = 0, target_height_ = 0;
+  CameraIntrinsics source_lens_, target_lens_;
+  std::array<float, 9> rotation_ = {};
+  std::vector<float> rays_;
+};
+
 }  // namespace motion
 }  // namespace hid
 }  // namespace xe
