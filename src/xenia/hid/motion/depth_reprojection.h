@@ -76,9 +76,12 @@ DepthImage ReprojectDepth(
 
 // The same for a target camera in the source's own place, only turned. Then
 // which source pixel a target pixel sees does not depend on the depth there,
-// so it is worked out once and each frame is a table look-up: many times
-// faster than ReprojectDepth, and a nearer surface's edge does not spread
-// over the pixels beside it.
+// so it is worked out once and each frame is a table look-up, several times
+// faster than ReprojectDepth. The picture is the same: each target pixel has
+// a list of the source pixels that cover it, and the nearest reading wins.
+// (Taking only the source pixel closest to its centre made thin limbs a pixel
+// thinner, and a title's tracker then put the elbow of a player 3.2 m away
+// 20 cm off.) Unlike there, a pixel without a reading keeps its colour.
 class DepthRemap {
  public:
   // Writes into `target`, whose memory is used again. Works the table out
@@ -92,12 +95,13 @@ class DepthRemap {
              DepthImage& target);
 
  private:
-  struct Cell {
-    int32_t source = -1;  // the source pixel's index, -1: outside its view
-    float depth_scale = 0.0f;  // target depth / source depth
+  // A source pixel that covers a target pixel.
+  struct Candidate {
+    uint32_t source;    // its index
+    float depth_scale;  // target depth / source depth
     // Where in the source picture the target pixel looks (pixel centres at
     // whole numbers).
-    float fx = 0.0f, fy = 0.0f;
+    float fx, fy;
   };
 
   bool UpToDate(const DepthImage& source, const CameraIntrinsics& target_lens,
@@ -107,8 +111,13 @@ class DepthRemap {
              uint32_t target_width, uint32_t target_height,
              const std::array<float, 9>& rotation);
 
-  std::vector<Cell> cells_;
-  // What cells_ was made for.
+  // Target pixel i's are candidates_[starts_[i]] up to starts_[i + 1], in the
+  // order of the source picture.
+  std::vector<uint32_t> starts_;
+  std::vector<Candidate> candidates_;
+  // The candidate each target pixel of this frame came from, -1: none.
+  std::vector<int32_t> winners_;
+  // What the lists were made for.
   uint32_t source_width_ = 0, source_height_ = 0;
   uint32_t target_width_ = 0, target_height_ = 0;
   CameraIntrinsics source_lens_, target_lens_;
