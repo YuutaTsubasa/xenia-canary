@@ -98,9 +98,9 @@ void WriteFrameInfo(Memory* memory, uint32_t info, uint32_t frame_number,
   xe::store_and_swap<uint64_t>(bytes + 8, capture_ms);
 }
 
-uint64_t CaptureMilliseconds() {
+uint64_t CaptureMilliseconds(std::chrono::steady_clock::time_point taken) {
   return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
-                      std::chrono::steady_clock::now().time_since_epoch())
+                      taken.time_since_epoch())
                       .count());
 }
 // A colour-settings request's block (code 35, section 2): +20 callback, as
@@ -562,7 +562,9 @@ bool KinectCamera::FillDepthRead(uint32_t block) {
     return false;
   }
   ++frame_number_;
-  frame_capture_ms_ = CaptureMilliseconds();
+  // When the device took it, not now: how long the picture above took to make
+  // differs from frame to frame, and the title works speeds out from this.
+  frame_capture_ms_ = CaptureMilliseconds(frame_.captured_at);
   if (uint32_t info = words[kReadInfo]) {
     WriteFrameInfo(memory, info, frame_number_, frame_capture_ms_);
   }
