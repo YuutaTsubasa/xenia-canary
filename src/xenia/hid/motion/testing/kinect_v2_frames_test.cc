@@ -164,4 +164,43 @@ TEST_CASE("A Kinect v2 body maps onto the v1's joints",
   REQUIRE(at(Joint::kFootRight)[0] == Approx(0.19f));
 }
 
+TEST_CASE("Kinect v2 flying pixels are taken out, surfaces are kept",
+          "[motion][kinect_v2]") {
+  constexpr uint32_t kWidth = 20, kHeight = 10;
+  // An arm 2 m away in columns 5 to 11, the wall 3 m away, and between them
+  // a column of mixed readings on each side.
+  std::vector<uint16_t> depth(kWidth * kHeight);
+  for (uint32_t y = 0; y < kHeight; ++y) {
+    for (uint32_t x = 0; x < kWidth; ++x) {
+      depth[y * kWidth + x] = x >= 5 && x <= 11    ? 2000
+                              : x == 4 || x == 12 ? 2500
+                                                  : 3000;
+    }
+  }
+  depth[5 * kWidth + 8] = 0;  // a lone hole in the arm
+  std::vector<uint16_t> out(depth.size(), 0xFFFF);
+  KinectV2RemoveFlyingPixels(depth, kWidth, kHeight, out);
+  for (uint32_t y = 0; y < kHeight; ++y) {
+    CHECK(out[y * kWidth + 4] == 0);
+    CHECK(out[y * kWidth + 12] == 0);
+    CHECK(out[y * kWidth + 7] == 2000);  // beside the hole
+    CHECK(out[y * kWidth + 8] == (y == 5 ? 0 : 2000));
+    CHECK(out[y * kWidth + 0] == 3000);  // the picture's edge
+    CHECK(out[y * kWidth + 19] == 3000);
+  }
+}
+
+TEST_CASE("Kinect v2 flying pixel filter keeps a slanted surface",
+          "[motion][kinect_v2]") {
+  // A floor: 30 mm farther with every row, as seen about 3 m away.
+  constexpr uint32_t kWidth = 8, kHeight = 12;
+  std::vector<uint16_t> depth(kWidth * kHeight);
+  for (uint32_t i = 0; i < depth.size(); ++i) {
+    depth[i] = uint16_t(3000 - 30 * (i / kWidth));
+  }
+  std::vector<uint16_t> out(depth.size());
+  KinectV2RemoveFlyingPixels(depth, kWidth, kHeight, out);
+  CHECK(out == depth);
+}
+
 }  // namespace xe::hid::motion::test
