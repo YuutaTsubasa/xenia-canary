@@ -9,7 +9,6 @@
 
 #include "xenia/hid/motion/kinect_v2_frames.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -35,45 +34,6 @@ bool KinectV2TableLooksValid(std::span<const float> table, uint32_t width,
   float corner_x = table[0], corner_y = table[1];
   return std::isfinite(corner_x) && std::isfinite(corner_y) &&
          std::abs(corner_x) > 0.2f && std::abs(corner_y) > 0.2f;
-}
-
-void KinectV2RemoveFlyingPixels(std::span<const uint16_t> depth, uint32_t width,
-                                uint32_t height, std::span<uint16_t> out) {
-  const size_t count = size_t(width) * height;
-  if (!count || depth.size() != count || out.size() != count) {
-    return;
-  }
-  // The nearest and farthest reading of each pixel and the ones left and
-  // right of it, then of the rows above and below: 3x3 in two steps. Kept
-  // one less, so that a missing reading (0) wraps round to the farthest and
-  // never is the nearest.
-  std::vector<uint16_t> lowest(count), highest(count);
-  for (uint32_t y = 0; y < height; ++y) {
-    const uint16_t* row = &depth[size_t(y) * width];
-    uint16_t* low = &lowest[size_t(y) * width];
-    uint16_t* high = &highest[size_t(y) * width];
-    for (uint32_t x = 0; x < width; ++x) {
-      const uint16_t a = row[x ? x - 1 : 0], b = row[x],
-                     c = row[x + 1 < width ? x + 1 : x];
-      low[x] = std::min({uint16_t(a - 1), uint16_t(b - 1), uint16_t(c - 1)});
-      high[x] = std::max({a, b, c});
-    }
-  }
-  for (uint32_t y = 0; y < height; ++y) {
-    const size_t here = size_t(y) * width;
-    const size_t above = y ? here - width : here;
-    const size_t below = y + 1 < height ? here + width : here;
-    for (uint32_t x = 0; x < width; ++x) {
-      const int mm = depth[here + x];
-      const int low = std::min({lowest[above + x], lowest[here + x],
-                                lowest[below + x]}) +
-                      1;
-      const int high = std::max(
-          {highest[above + x], highest[here + x], highest[below + x]});
-      const int limit = std::max(60, mm / 25);
-      out[here + x] = mm && high - low <= limit ? uint16_t(mm) : uint16_t(0);
-    }
-  }
 }
 
 std::vector<uint8_t> KinectV2ColourOnDepth(std::span<const float> points,

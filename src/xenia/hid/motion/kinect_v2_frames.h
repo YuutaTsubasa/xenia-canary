@@ -44,20 +44,6 @@ std::vector<float> KinectV2TableToRays(std::span<const float> table);
 bool KinectV2TableLooksValid(std::span<const float> table, uint32_t width,
                              uint32_t height);
 
-// Takes the "flying pixels" out of a Kinect v2 depth picture. Along every
-// edge, a time-of-flight camera's pixels see both surfaces at once and read
-// somewhere between the two, differently in every frame; a Kinect v1 reads
-// nothing there, and a title's tracker, made for the v1, takes them for part
-// of the hand or arm. A pixel is cleared (0, no reading) when the readings
-// in the 3x3 pixels around it lie farther apart than 60 mm or 1/25 of its
-// own distance, whichever is more. The rule and its limits are
-// dsons/xenia-kinect2's (BSD-3-Clause, nui_kinect2_convert.h); unlike there,
-// missing readings do not count, so a lone hole does not grow.
-// `depth` and `out` are `width` x `height` millimetres, and not the same
-// memory.
-void KinectV2RemoveFlyingPixels(std::span<const uint16_t> depth, uint32_t width,
-                                uint32_t height, std::span<uint16_t> out);
-
 // The Kinect v2's colour image size.
 constexpr uint32_t kV2ColourWidth = 1920;
 constexpr uint32_t kV2ColourHeight = 1080;

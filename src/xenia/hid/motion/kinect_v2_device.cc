@@ -209,7 +209,6 @@ void KinectV2Device::CaptureMain() {
     std::vector<Body> bodies;
 
     std::vector<uint16_t> depth(size_t(width) * height);
-    std::vector<uint16_t> clean_depth(depth.size());
     // The newest colour picture. Frames share it rather than copy it.
     std::shared_ptr<ColourImage> colour;
     // Pictures to use again once nobody else holds them: each is 8 MB, too
@@ -352,16 +351,13 @@ void KinectV2Device::CaptureMain() {
           XELOGI("Motion capture: Kinect v2 depth frames now carry colour");
         }
       }
-      // After the mapping above, which gives the cleared pixels their colour.
-      KinectV2RemoveFlyingPixels(depth, uint32_t(width), uint32_t(height),
-                                 clean_depth);
       std::lock_guard<std::mutex> guard(lock_);
       newest_.number = ++frame_number;
       newest_.captured_at = captured_at;
       newest_.depth.width = uint32_t(width);
       newest_.depth.height = uint32_t(height);
       newest_.depth.lens = {};  // the rays say where each pixel looks
-      newest_.depth.millimetres = clean_depth;
+      newest_.depth.millimetres = depth;
       newest_.depth.rgba = std::move(depth_colour);
       // The whole colour picture too, so the game's 640x480 picture gets the
       // colour camera's detail rather than the depth grid's.
