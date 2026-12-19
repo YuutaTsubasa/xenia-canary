@@ -358,6 +358,7 @@ void KinectV2Device::CaptureMain() {
       newest_.depth.height = uint32_t(height);
       newest_.depth.lens = {};  // the rays say where each pixel looks
       newest_.depth.millimetres = depth;
+      newest_.depth.time_of_flight = true;
       newest_.depth.rgba = std::move(depth_colour);
       // The whole colour picture too, so the game's 640x480 picture gets the
       // colour camera's detail rather than the depth grid's.

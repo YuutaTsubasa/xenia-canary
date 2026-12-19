@@ -86,6 +86,9 @@ struct DepthImage {
   // pixels' colour here instead of repeating the depth pixel's.
   std::shared_ptr<const ColourImage> colour_image;
   std::vector<float> colour_points;
+  // True when a time-of-flight camera (a Kinect v2) measured it: its noise
+  // and its edges differ from a Kinect v1's (time_of_flight.h).
+  bool time_of_flight = false;
 
   bool empty() const { return millimetres.empty(); }
   bool has_colour() const { return rgba.size() == millimetres.size() * 4; }
