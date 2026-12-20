@@ -36,6 +36,8 @@ class XamApp : public App {
   X_HRESULT DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                                 uint32_t buffer_length) override;
 
+  void OnTitleEnded() override;
+
  private:
   // Kinect identity (docs/kinect-pscam.md section 14): tells the title's
   // identity callback that the skeleton in this 0x2B002 frame is a

@@ -453,6 +453,40 @@ void XamApp::ReportTracking(const uint8_t* frame) {
   }
 }
 
+// The Kinect identity state was the old title's: its callback, the block
+// handed to it (freed with the title's other system memory), the skeletons
+// it knew and whose its entries were. The next title's skeletons count from
+// 1 again, so one that kept its number would never be announced.
+void XamApp::OnTitleEnded() {
+  identity_callback_ = 0;
+  identity_block_ = 0;
+  {
+    std::lock_guard<std::mutex> lock(identity_mutex_);
+    identified_tracking_id_ = 0;
+    cancelled_tracking_id_ = 0;
+    missing_frames_ = 0;
+    steady_tracking_id_ = 0;
+    steady_frames_ = 0;
+    announce_wait_frames_ = 0;
+    failed_tracking_id_ = 0;
+    failures_ = 0;
+  }
+  {
+    std::lock_guard<std::mutex> lock(tracking_mutex_);
+    tracking_seen_ = false;
+    tracking_frames_total_ = 0;
+    tracking_frames_ = 0;
+    tracking_frames_with_someone_ = 0;
+    tracking_reports_ = 0;
+    hand_up_frames_ = 0;
+    hand_up_seen_frames_ = 0;
+    hand_up_metres_ = -10.0f;
+  }
+  for (uint32_t i = 0; i < NUIController::kIdentityEntries; ++i) {
+    kernel_state_->nui()->SetEntryUser(i, -1);
+  }
+}
+
 // With motion_sign_in_first_user, says that the first tracked skeleton in a
 // 0x2B002 frame is a signed-in player, as a console's XAM does once it has
 // recognised someone's face (docs/kinect-pscam.md section 14). The frame

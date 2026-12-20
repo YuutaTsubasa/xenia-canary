@@ -39,6 +39,12 @@ void AppManager::RegisterApp(std::unique_ptr<App> app) {
   apps_.push_back(std::move(app));
 }
 
+void AppManager::OnTitleEnded() {
+  for (auto& app : apps_) {
+    app->OnTitleEnded();
+  }
+}
+
 X_HRESULT AppManager::DispatchMessageSync(uint32_t app_id, uint32_t message,
                                           uint32_t buffer_ptr,
                                           uint32_t buffer_length) {

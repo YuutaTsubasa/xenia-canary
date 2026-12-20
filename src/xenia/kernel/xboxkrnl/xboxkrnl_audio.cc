@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -155,6 +156,9 @@ class MicArray {
   uint32_t RegisterMec(uint32_t callback, uint32_t arg);
   void UnregisterMec(uint32_t driver);
   uint32_t tic() const { return tic_.load(); }
+  // As KinectCamera's functions of the same names.
+  void StopForTitleEnd();
+  void ResetForNextTitle();
 
  private:
   struct Pending {
@@ -169,8 +173,15 @@ class MicArray {
   void EnsureStarted();
   void WorkerMain();
   void Fill(uint32_t packet, uint16_t tic);
+  // Called with mutex_ held; false when the worker did not finish in time.
+  bool WaitForIdleWorker(std::unique_lock<std::mutex>& lock);
 
   std::mutex mutex_;
+  // Under mutex_: whether the worker must leave guest memory and code alone,
+  // and whether it is using them now.
+  std::condition_variable idle_;
+  bool title_ending_ = false;
+  bool worker_busy_ = false;
   std::deque<Pending> pending_;
   std::vector<Mec> mec_;
   std::atomic<uint32_t> tic_{0};
@@ -221,6 +232,36 @@ void MicArray::UnregisterMec(uint32_t driver) {
   }
 }
 
+bool MicArray::WaitForIdleWorker(std::unique_lock<std::mutex>& lock) {
+  return idle_.wait_for(lock, std::chrono::milliseconds(500),
+                        [this]() { return !worker_busy_; });
+}
+
+void MicArray::StopForTitleEnd() {
+  std::unique_lock<std::mutex> lock(mutex_);
+  title_ending_ = true;
+  if (!WaitForIdleWorker(lock)) {
+    XELOGW(
+        "Kinect microphone array: the title ends while a call to it still "
+        "runs");
+  }
+}
+
+void MicArray::ResetForNextTitle() {
+  std::unique_lock<std::mutex> lock(mutex_);
+  WaitForIdleWorker(lock);
+  if (!pending_.empty() || !mec_.empty()) {
+    XELOGI(
+        "Kinect microphone array: dropped {} packets and {} clients of the "
+        "title that ended",
+        pending_.size(), mec_.size());
+  }
+  // Their packets and callbacks were the old title's.
+  pending_.clear();
+  mec_.clear();
+  title_ending_ = false;
+}
+
 void MicArray::Fill(uint32_t packet, uint16_t tic) {
   auto memory = kernel_state()->memory();
   auto p = memory->TranslateVirtual<uint8_t*>(packet);
@@ -252,30 +293,29 @@ void MicArray::WorkerMain() {
           std::chrono::duration_cast<std::chrono::milliseconds>(next - now));
     }
     uint32_t tic = tic_.fetch_add(1) + 1;
-    // The title arms its sync on (XAudioGetRenderDriverTic() & 0xFFFF) % 3 == 0
-    // and needs the packet stamped with exactly that tic.
-    if ((tic & 0xFFFF) % 3 == 0) {
-      Pending pending = {0, 0};
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!pending_.empty()) {
-          pending = pending_.front();
-          pending_.pop_front();
-        }
-      }
-      if (pending.packet) {
-        Fill(pending.packet, static_cast<uint16_t>(tic));
-        if (pending.event) {
-          xeKeSetEvent(kernel_state()->memory()->TranslateVirtual<X_KEVENT*>(
-                           pending.event),
-                       1, 0);
-        }
-      }
-    }
+    Pending pending = {0, 0};
     std::vector<Mec> mec;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      if (title_ending_) {
+        continue;
+      }
+      worker_busy_ = true;
       mec = mec_;
+      // The title arms its sync on (XAudioGetRenderDriverTic() & 0xFFFF) % 3
+      // == 0 and needs the packet stamped with exactly that tic.
+      if ((tic & 0xFFFF) % 3 == 0 && !pending_.empty()) {
+        pending = pending_.front();
+        pending_.pop_front();
+      }
+    }
+    if (pending.packet) {
+      Fill(pending.packet, static_cast<uint16_t>(tic));
+      if (pending.event) {
+        xeKeSetEvent(kernel_state()->memory()->TranslateVirtual<X_KEVENT*>(
+                         pending.event),
+                     1, 0);
+      }
     }
     for (auto& client : mec) {
       if (client.callback) {
@@ -284,6 +324,11 @@ void MicArray::WorkerMain() {
                                              client.callback, args, 1);
       }
     }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      worker_busy_ = false;
+    }
+    idle_.notify_all();
   }
 }
 }  // namespace
@@ -291,6 +336,10 @@ void MicArray::WorkerMain() {
 uint32_t xeMicArraySubmit(uint32_t packet, uint32_t event) {
   return mic_array_.Submit(packet, event);
 }
+
+void StopMicArrayForTitleEnd() { mic_array_.StopForTitleEnd(); }
+
+void ResetMicArrayForNextTitle() { mic_array_.ResetForNextTitle(); }
 
 dword_result_t XAudioGetRenderDriverTic_entry() {
   return mic_array_.tic() & 0xFFFF;

@@ -44,6 +44,7 @@
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/xam/achievement_manager.h"
+#include "xenia/kernel/xam/app_manager.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xdbf/spa_info.h"
 #include "xenia/kernel/xbdm/xbdm_module.h"
@@ -96,6 +97,12 @@ DEFINE_int32(priority_class, 0,
              "General");
 
 DECLARE_int32(console_type);
+
+namespace xe::kernel::xboxkrnl {
+// The Kinect microphone array lives in xboxkrnl_audio.cc.
+void StopMicArrayForTitleEnd();
+void ResetMicArrayForNextTitle();
+}  // namespace xe::kernel::xboxkrnl
 
 namespace xe {
 using namespace xe::literals;
@@ -364,7 +371,14 @@ X_STATUS Emulator::TerminateTitle() {
     return X_STATUS_UNSUCCESSFUL;
   }
 
+  // The Kinect's threads call the title back; its code goes away below.
+  kernel_state_->kinect_camera()->StopForTitleEnd();
+  kernel::xboxkrnl::StopMicArrayForTitleEnd();
   kernel_state_->TerminateTitle();
+  // The title's threads are gone, so nothing of it is added after this.
+  kernel_state_->kinect_camera()->ResetForNextTitle();
+  kernel::xboxkrnl::ResetMicArrayForNextTitle();
+  kernel_state_->app_manager()->OnTitleEnded();
   title_id_ = std::nullopt;
   title_name_ = "";
   title_version_ = "";
