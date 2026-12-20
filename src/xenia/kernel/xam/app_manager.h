@@ -37,6 +37,10 @@ class App {
                                            uint32_t buffer_length,
                                            uint32_t* extended_error) = 0;
 
+  // The title ended and its memory is about to be freed: drop every guest
+  // address and answer that belonged to it.
+  virtual void OnTitleEnded() {}
+
   virtual ~App() = default;
   KernelState* kernel_state_;
 
@@ -58,6 +62,8 @@ class AppManager {
   X_HRESULT DispatchMessageAsync(uint32_t app_id, uint32_t message,
                                  uint32_t buffer_ptr, uint32_t buffer_length,
                                  uint32_t overlapped_ptr);
+
+  void OnTitleEnded();
 
  private:
   std::vector<std::unique_ptr<App>> apps_;

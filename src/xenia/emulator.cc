@@ -51,6 +51,7 @@
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/xam/achievement_manager.h"
+#include "xenia/kernel/xam/app_manager.h"
 #include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_private.h"
@@ -124,6 +125,12 @@ DEFINE_int32(priority_class, 0,
 
 DECLARE_bool(upnp);
 DECLARE_int32(console_type);
+
+namespace xe::kernel::xboxkrnl {
+// The Kinect microphone array lives in xboxkrnl_audio.cc.
+void StopMicArrayForTitleEnd();
+void ResetMicArrayForNextTitle();
+}  // namespace xe::kernel::xboxkrnl
 
 namespace xe {
 using namespace xe::literals;
@@ -472,6 +479,9 @@ X_STATUS Emulator::TerminateTitle(bool clear_handles) {
   kernel::xna::XnaConsoleNatives::Instance().Reset();
   kernel::xam::ResetVoiceCapture();
   kernel::xam::ResetXnetState();
+  // The Kinect's threads call the title back; its code goes away below.
+  kernel_state_->kinect_camera()->StopForTitleEnd();
+  kernel::xboxkrnl::StopMicArrayForTitleEnd();
   XELOGI("TerminateTitle: audio clients");
   if (audio_system()) {
     audio_system()->UnregisterAllClients();
@@ -495,6 +505,10 @@ X_STATUS Emulator::TerminateTitle(bool clear_handles) {
   kernel_state_->TerminateTitle(clear_handles);
   XELOGI("TerminateTitle: interrupt dispatch");
   kernel_state_->WaitForInterruptDispatch();
+  // The title's threads are gone, so nothing of it is added after this.
+  kernel_state_->kinect_camera()->ResetForNextTitle();
+  kernel::xboxkrnl::ResetMicArrayForNextTitle();
+  kernel_state_->app_manager()->OnTitleEnded();
 
   // ApplyTitleUpdate mounts the active update as UPDATE: and leaves it
   // registered for the running title. The file system outlives the title, so

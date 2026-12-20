@@ -37,6 +37,8 @@ class XamApp : public App {
                                    uint32_t buffer_length,
                                    uint32_t* extended_error) override;
 
+  void OnTitleEnded() override;
+
  private:
   // Kinect identity (docs/kinect-pscam.md section 14): tells the title's
   // identity callback that the skeleton in this 0x2B002 frame is a

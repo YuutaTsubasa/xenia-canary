@@ -62,6 +62,14 @@ class KinectCamera {
   // them. Virtual for now: no backend drives a real motor yet.
   hid::motion::VirtualTilt& tilt() { return tilt_; }
 
+  // Around the end of a title, when another one starts in the same process
+  // (from the dashboard, or back to it). The first stops calling the title
+  // back and waits for a call that is running; the second, once the title's
+  // threads are gone and before its memory is freed, drops what it had
+  // queued and starts over for the next title.
+  void StopForTitleEnd();
+  void ResetForNextTitle();
+
  private:
   X_STATUS HandleRequest(uint32_t block, uint32_t request,
                          xe::be<uint32_t>* words);
@@ -75,6 +83,10 @@ class KinectCamera {
   // cancels them all once the camera stops. Guest callbacks run on it.
   void StartWorker();
   void WorkerMain();
+  // Called with lock_ held; false when the worker did not finish in time.
+  bool WaitForIdleWorker(std::unique_lock<std::mutex>& guard);
+  // On the worker: forgets what it kept and counted for the last title.
+  void ForgetTitle();
   bool FillDepthRead(uint32_t block);
   uint32_t FillColourRead(uint32_t block);
   // Every 10 s for the first two minutes of depth: a log line on what the
@@ -96,6 +108,12 @@ class KinectCamera {
   hid::motion::VirtualTilt tilt_;
   std::mutex lock_;
   std::condition_variable wake_;
+  // Under lock_: whether the worker must leave guest memory and code alone,
+  // whether it is using them now, and whether it must forget the last title.
+  std::condition_variable idle_;
+  bool title_ending_ = false;
+  bool worker_busy_ = false;
+  bool worker_reset_ = false;
   bool streaming_ = false;  // between a start (27) and a stop (2)
   // Frame reads (code 5) waiting for a frame: request block addresses.
   std::deque<uint32_t> depth_reads_;

@@ -134,6 +134,8 @@ enum PsCamStream : uint32_t {
 
 // How often the worker looks for a new device frame when nothing wakes it.
 constexpr auto kWorkerPollInterval = std::chrono::milliseconds(5);
+// The longest the end of a title waits for the worker's call to it.
+constexpr auto kTitleEndWait = std::chrono::milliseconds(500);
 // Depth reads waiting this long with no new device frame are logged once.
 using Clock = std::chrono::steady_clock;
 constexpr auto kStallWarning = std::chrono::seconds(3);
@@ -389,6 +391,64 @@ X_STATUS KinectCamera::QueueFrameRead(uint32_t block, xe::be<uint32_t>* words) {
   return X_STATUS_PENDING;
 }
 
+bool KinectCamera::WaitForIdleWorker(std::unique_lock<std::mutex>& guard) {
+  return idle_.wait_for(guard, kTitleEndWait, [this]() {
+    return !worker_busy_;
+  });
+}
+
+void KinectCamera::StopForTitleEnd() {
+  std::unique_lock<std::mutex> guard(lock_);
+  title_ending_ = true;
+  if (!WaitForIdleWorker(guard)) {
+    XELOGW("Kinect camera: the title ends while a call to it still runs");
+  }
+}
+
+void KinectCamera::ResetForNextTitle() {
+  {
+    std::unique_lock<std::mutex> guard(lock_);
+    WaitForIdleWorker(guard);
+    const size_t dropped =
+        depth_reads_.size() + colour_reads_.size() + settings_requests_.size();
+    if (dropped) {
+      XELOGI("Kinect camera: dropped {} requests of the title that ended",
+             dropped);
+    }
+    // Their blocks, buffers and callbacks were the old title's.
+    depth_reads_.clear();
+    colour_reads_.clear();
+    settings_requests_.clear();
+    streaming_ = false;
+    exposure_ = ColourExposure();
+    exposure_logs_ = 0;
+    request_logged_ = {};
+    colour_read_logged_ = false;
+    worker_reset_ = true;
+    title_ending_ = false;
+  }
+  wake_.notify_all();
+}
+
+void KinectCamera::ForgetTitle() {
+  settings_number_ = 0;
+  depth_frame_logged_ = false;
+  colour_frame_logged_ = false;
+  colour_picture_logged_ = false;
+  fine_colour_logged_ = false;
+  depth_failure_logged_ = false;
+  stall_logged_ = false;
+  cancel_logged_ = false;
+  settings_logged_ = false;
+  last_depth_frame_ = {};
+  // Each title gets its own depth reports in the log.
+  first_depth_at_ = {};
+  depth_reports_ = 0;
+  frames_since_report_ = 0;
+  colour_frames_since_report_ = 0;
+  fill_time_since_report_ = {};
+}
+
 void KinectCamera::StartWorker() {
   std::lock_guard<std::mutex> guard(lock_);
   if (worker_) {
@@ -418,10 +478,20 @@ void KinectCamera::WorkerMain() {
     bool want_depth = false;
     {
       std::unique_lock<std::mutex> guard(lock_);
+      worker_busy_ = false;
+      idle_.notify_all();
       wake_.wait_for(guard, kWorkerPollInterval);
       if (!worker_running_) {
         return;
       }
+      if (title_ending_) {
+        continue;
+      }
+      if (worker_reset_) {
+        worker_reset_ = false;
+        ForgetTitle();
+      }
+      worker_busy_ = true;
       settings.swap(settings_requests_);
       if (!streaming_) {
         cancelled.swap(depth_reads_);
