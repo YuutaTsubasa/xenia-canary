@@ -22,6 +22,7 @@
 #include "xenia/base/logging.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/emulator.h"
+#include "xenia/gpu/command_processor.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/hid/motion/depth_picture.h"
 #include "xenia/hid/motion/motion_capture.h"
@@ -30,6 +31,12 @@
 #include "xenia/kernel/xthread.h"
 #include "xenia/memory.h"
 
+DEFINE_bool(motion_tracker_readback, true,
+            "While a game uses the Kinect camera, read back what its shaders "
+            "export to memory, as readback_memexport = true does. The game's "
+            "skeleton tracker needs it: without it the game may not find the "
+            "player, or only guesses where the hands are.",
+            "HID");
 DEFINE_bool(motion_save_depth_pictures, false,
             "Save what the Kinect camera hands the game as pictures: every "
             "10 s for the first two minutes, in the kinect_depth folder next "
@@ -262,6 +269,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
     case kRequestStart: {
       std::lock_guard<std::mutex> guard(lock_);
       streaming_ = true;
+      gpu::SetMemexportReadbackRequired(cvars::motion_tracker_readback);
       return X_STATUS_SUCCESS;
     }
     case kRequestStop: {
@@ -270,6 +278,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
       {
         std::lock_guard<std::mutex> guard(lock_);
         streaming_ = false;
+        gpu::SetMemexportReadbackRequired(false);
       }
       wake_.notify_all();
       return X_STATUS_SUCCESS;
@@ -420,6 +429,7 @@ void KinectCamera::ResetForNextTitle() {
     colour_reads_.clear();
     settings_requests_.clear();
     streaming_ = false;
+    gpu::SetMemexportReadbackRequired(false);
     exposure_ = ColourExposure();
     exposure_logs_ = 0;
     request_logged_ = {};

@@ -10,6 +10,7 @@
 #include "xenia/gpu/command_processor.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include "third_party/fmt/include/fmt/format.h"
 #include "xenia/base/byte_stream.h"
@@ -127,6 +128,14 @@ DEFINE_bool(
 namespace xe {
 namespace gpu {
 
+namespace {
+std::atomic<bool> memexport_readback_required{false};
+}  // namespace
+
+void SetMemexportReadbackRequired(bool required) {
+  memexport_readback_required = required;
+}
+
 // This should be written completely differently with support for different
 // types.
 void SaveGPUSetting(GPUSetting setting, uint64_t value) {
@@ -145,7 +154,7 @@ bool GetGPUSetting(GPUSetting setting) {
     case GPUSetting::ClearMemoryPageState:
       return cvars::clear_memory_page_state;
     case GPUSetting::ReadbackMemexport:
-      return cvars::readback_memexport;
+      return cvars::readback_memexport || memexport_readback_required;
   }
   return false;
 }

@@ -56,6 +56,9 @@ void SaveGPUSetting(GPUSetting setting, uint64_t value);
 bool GetGPUSetting(GPUSetting setting);
 ReadbackResolveMode GetReadbackResolveMode();
 void SetReadbackResolveMode(const std::string& mode);
+// While true, memory export is read back whatever readback_memexport says: a
+// title's Kinect skeleton tracker reads its results on the CPU.
+void SetMemexportReadbackRequired(bool required);
 ZPDMode GetZPDMode();
 void SetZPDMode(const std::string& mode);
 
