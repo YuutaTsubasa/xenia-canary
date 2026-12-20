@@ -298,6 +298,9 @@ superseded by #1355; `XamContentOpenFile` on guest devices, #1276). These are
 separate from the motion-capture API and are left to upstream; this branch
 will document which ones a test needs rather than carry them.
 
+`readback_memexport` no longer has to be set: the Kinect camera asks for it
+while a title uses it (`motion_tracker_readback`, log row 109).
+
 ## 8. Commit plan
 
 Each step builds, keeps `motion_device = none` behaving exactly as today,
