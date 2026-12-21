@@ -217,6 +217,16 @@ class BaseHeap {
   xe::memory::PageAccess QueryRangeAccess(uint32_t low_address,
                                           uint32_t high_address);
 
+  // Whether the GPU may read the page holding the address: a committed page
+  // that is readable, or a page that is not committed. On the console freeing
+  // physical memory does not take it away from the GPU, and titles do free a
+  // buffer while a draw that reads it is still to come. Release and Decommit
+  // leave the host pages mapped with what was in them, so the read is safe
+  // here too - unless protect_on_release took the access away. (Nexia360 keeps
+  // a mark on each freed page and accepts only those; this branch has no such
+  // marks.)
+  bool IsGpuReadable(uint32_t address);
+
   bool Save(ByteStream* stream);
   bool Restore(ByteStream* stream);
 
