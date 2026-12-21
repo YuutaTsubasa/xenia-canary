@@ -388,15 +388,13 @@ bool D3D12SharedMemory::UploadRanges(
       const uint32_t range_end_addr = upload_range_last_page
                                       << page_size_log2();
 
-      const memory::PageAccess start_access =
-          memory().GetPhysicalHeap()->QueryRangeAccess(range_start_addr,
-                                                       range_start_addr);
-      const memory::PageAccess end_access =
-          memory().GetPhysicalHeap()->QueryRangeAccess(range_end_addr,
-                                                       range_end_addr);
-
-      if (start_access == xe::memory::PageAccess::kNoAccess ||
-          end_access == xe::memory::PageAccess::kNoAccess) {
+      // A page the title freed still counts: the console's GPU reads it
+      // whatever the CPU side thinks, and titles rely on that. Kinect Sports:
+      // Season Two frees textures and vertex buffers while draws that read
+      // them are still to come.
+      auto* physical_heap = memory().GetPhysicalHeap();
+      if (!physical_heap->IsGpuReadable(range_start_addr) ||
+          !physical_heap->IsGpuReadable(range_end_addr)) {
         XELOGE("Invalid upload range for GPU: {:08X} length {:08X}",
                upload_range_start, upload_range_length);
         return false;

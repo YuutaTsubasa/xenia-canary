@@ -3617,6 +3617,18 @@ xe::memory::PageAccess BaseHeap::QueryRangeAccess(uint32_t low_address,
   }
 }
 
+bool BaseHeap::IsGpuReadable(uint32_t address) {
+  if (address < heap_base_ || (address - heap_base_) >= heap_size_) {
+    return false;
+  }
+  const uint32_t page = (address - heap_base_) >> page_size_shift_;
+  auto global_lock = global_critical_region_.Acquire();
+  if (page_table_[page].state & kMemoryAllocationCommit) {
+    return (page_table_[page].current_protect & kMemoryProtectRead) != 0;
+  }
+  return !cvars::protect_on_release && IsFreedPage(page);
+}
+
 VirtualHeap::VirtualHeap() = default;
 
 VirtualHeap::~VirtualHeap() = default;
