@@ -37,6 +37,28 @@ DEFINE_bool(motion_tracker_readback, true,
             "skeleton tracker needs it: without it the game may not find the "
             "player, or only guesses where the hands are.",
             "HID");
+DEFINE_string(motion_tracker_resolve_readback, "fast",
+              "While a game uses the Kinect camera, read back its resolves "
+              "(render-to-texture copies) at least this way, whatever "
+              "readback_resolve says: fast, full or none. The game's skeleton "
+              "tracker reads one on the CPU; with none it never finds the "
+              "player. fast hands it the previous frame's copy, full waits "
+              "for the GPU at every resolve.",
+              "HID");
+
+namespace {
+// motion_tracker_resolve_readback as a mode.
+xe::gpu::ReadbackResolveMode TrackerResolveReadback() {
+  const std::string& mode = cvars::motion_tracker_resolve_readback;
+  if (mode == "full") {
+    return xe::gpu::ReadbackResolveMode::kFull;
+  }
+  if (mode == "none") {
+    return xe::gpu::ReadbackResolveMode::kDisabled;
+  }
+  return xe::gpu::ReadbackResolveMode::kFast;
+}
+}  // namespace
 DEFINE_bool(motion_save_depth_pictures, false,
             "Save what the Kinect camera hands the game as pictures: every "
             "10 s for the first two minutes, in the kinect_depth folder next "
@@ -270,6 +292,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
       std::lock_guard<std::mutex> guard(lock_);
       streaming_ = true;
       gpu::SetMemexportReadbackRequired(cvars::motion_tracker_readback);
+      gpu::SetResolveReadbackRequired(TrackerResolveReadback());
       return X_STATUS_SUCCESS;
     }
     case kRequestStop: {
@@ -279,6 +302,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
         std::lock_guard<std::mutex> guard(lock_);
         streaming_ = false;
         gpu::SetMemexportReadbackRequired(false);
+        gpu::SetResolveReadbackRequired(gpu::ReadbackResolveMode::kDisabled);
       }
       wake_.notify_all();
       return X_STATUS_SUCCESS;
@@ -430,6 +454,7 @@ void KinectCamera::ResetForNextTitle() {
     settings_requests_.clear();
     streaming_ = false;
     gpu::SetMemexportReadbackRequired(false);
+    gpu::SetResolveReadbackRequired(gpu::ReadbackResolveMode::kDisabled);
     exposure_ = ColourExposure();
     exposure_logs_ = 0;
     request_logged_ = {};

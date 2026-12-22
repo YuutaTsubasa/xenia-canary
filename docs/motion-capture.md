@@ -299,7 +299,10 @@ separate from the motion-capture API and are left to upstream; this branch
 will document which ones a test needs rather than carry them.
 
 `readback_memexport` no longer has to be set: the Kinect camera asks for it
-while a title uses it (`motion_tracker_readback`, log row 109).
+while a title uses it (`motion_tracker_readback`, log row 96). Nor does
+`readback_resolve`: the camera asks for at least `fast` while a title uses it
+(`motion_tracker_resolve_readback`, log row 98). Upstream's default is `none`,
+and with it Kinect Sports: Season Two's tracker never finds the player.
 
 ## 8. Commit plan
 

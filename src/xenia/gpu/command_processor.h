@@ -59,6 +59,10 @@ void SetReadbackResolveMode(const std::string& mode);
 // While true, memory export is read back whatever readback_memexport says: a
 // title's Kinect skeleton tracker reads its results on the CPU.
 void SetMemexportReadbackRequired(bool required);
+// While not kDisabled, resolves are read back at least this way whatever
+// readback_resolve says: a title's Kinect skeleton tracker reads its results
+// on the CPU.
+void SetResolveReadbackRequired(ReadbackResolveMode mode);
 ZPDMode GetZPDMode();
 void SetZPDMode(const std::string& mode);
 

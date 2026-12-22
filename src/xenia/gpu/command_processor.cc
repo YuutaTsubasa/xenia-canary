@@ -130,10 +130,16 @@ namespace gpu {
 
 namespace {
 std::atomic<bool> memexport_readback_required{false};
+std::atomic<ReadbackResolveMode> resolve_readback_required{
+    ReadbackResolveMode::kDisabled};
 }  // namespace
 
 void SetMemexportReadbackRequired(bool required) {
   memexport_readback_required = required;
+}
+
+void SetResolveReadbackRequired(ReadbackResolveMode mode) {
+  resolve_readback_required = mode;
 }
 
 // This should be written completely differently with support for different
@@ -161,14 +167,18 @@ bool GetGPUSetting(GPUSetting setting) {
 
 ReadbackResolveMode GetReadbackResolveMode() {
   const std::string& mode = cvars::readback_resolve;
+  ReadbackResolveMode result;
   if (mode == "full") {
-    return ReadbackResolveMode::kFull;
+    result = ReadbackResolveMode::kFull;
   } else if (mode == "none") {
-    return ReadbackResolveMode::kDisabled;
+    result = ReadbackResolveMode::kDisabled;
   } else {
     // Default to "fast" for any unrecognized value
-    return ReadbackResolveMode::kFast;
+    result = ReadbackResolveMode::kFast;
   }
+  // The modes are in order: none, fast, full. Take whichever reads more.
+  const ReadbackResolveMode required = resolve_readback_required;
+  return required > result ? required : result;
 }
 
 void SetReadbackResolveMode(const std::string& mode) {
