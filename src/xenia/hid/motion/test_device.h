@@ -52,6 +52,9 @@ class TestMotionDevice final : public MotionDevice {
   // The same player holding the right hand this many metres to the right of,
   // above and in front of the right shoulder (motion_test_point_file).
   static Body PointingPlayer(const std::array<float, 3>& hand);
+  // Puts an arm of a body's hand at that place from its shoulder; the left
+  // one mirrored, so its first number is to the left.
+  static void PointArm(Body& body, const std::array<float, 3>& hand, bool left);
   // `from`, moved at most `most` metres towards `to`.
   static std::array<float, 3> MoveTowards(const std::array<float, 3>& from,
                                           const std::array<float, 3>& to,
@@ -61,7 +64,11 @@ class TestMotionDevice final : public MotionDevice {
   std::chrono::steady_clock::time_point opened_at_ = {};
   std::atomic<float> view_tilt_ = 0.0f;
   // Where the pointing hand should be and is; it starts hanging down.
+  static constexpr float kPointSpeed = 1.2f;  // metres a second
   std::optional<std::array<float, 3>> point_target_;
+  std::optional<std::array<float, 3>> point_target_left_;
+  std::array<float, 3> point_hand_left_ = {0.03f, -0.56f, 0.0f};
+  float point_speed_ = kPointSpeed;
   std::array<float, 3> point_hand_ = {0.03f, -0.56f, 0.0f};
 };
 
