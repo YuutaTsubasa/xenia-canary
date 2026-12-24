@@ -51,7 +51,10 @@ constexpr uint32_t kUsageColorCustom0 = 22;
 constexpr uint32_t kUsageCount = 28;
 constexpr uint32_t kComponentMaskBody = 0x2u;
 constexpr uint32_t kComponentMaskHair = 0x4u;
-constexpr uint32_t kNoJoint = 0xFFFFFFFFu;
+// Kinect Sports: Season Two compares the top joint's parent with 0xFF
+// (82616664) and takes anything else for the number of a joint, so it read
+// outside its table with 0xFFFFFFFF.
+constexpr uint32_t kNoJoint = 0xFFu;
 constexpr uint32_t kComponentMaskAll = 0x1FFFu;
 constexpr uint32_t kComponentMaskCarryable = 0x1000u;
 constexpr uint32_t kCarryableBytes = 0x5C;
