@@ -111,6 +111,7 @@ enum XmmConst {
   XMMUnpackFLOAT16_4,
   XMMPackSHORT_Min,
   XMMPackSHORT_Max,
+  XMMPackSHORT_NaN,
   XMMPackSHORT_2,
   XMMPackSHORT_4,
   XMMUnpackSHORT_2,
@@ -118,12 +119,14 @@ enum XmmConst {
   XMMUnpackSHORT_Overflow,
   XMMPackUINT_2101010_MinUnpacked,
   XMMPackUINT_2101010_MaxUnpacked,
+  XMMPackUINT_2101010_NaN,
   XMMPackUINT_2101010_MaskUnpacked,
   XMMPackUINT_2101010_MaskPacked,
   XMMPackUINT_2101010_Shift,
   XMMUnpackUINT_2101010_Overflow,
   XMMPackULONG_4202020_MinUnpacked,
   XMMPackULONG_4202020_MaxUnpacked,
+  XMMPackULONG_4202020_NaN,
   XMMPackULONG_4202020_MaskUnpacked,
   XMMPackULONG_4202020_PermuteXZ,
   XMMPackULONG_4202020_PermuteYW,
@@ -293,7 +296,8 @@ class X64Emitter : public Xbyak::CodeGenerator {
   // calling it. Returns false when the callee is not a GPR saverest helper.
   bool TryInlinePPCGprLrSaveRestore(const hir::Instr* instr,
                                     const GuestFunction* function);
-  void CallIndirect(const hir::Instr* instr, const Xbyak::Reg64& reg);
+  void CallIndirect(const hir::Instr* instr, const Xbyak::Reg64& reg,
+                    bool is_return = false);
   void CallExtern(const hir::Instr* instr, const Function* function);
   void CallNative(void* fn);
   void CallNative(uint64_t (*fn)(void* raw_context));

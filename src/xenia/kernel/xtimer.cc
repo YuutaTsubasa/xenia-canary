@@ -9,6 +9,8 @@
 
 #include "xenia/kernel/xtimer.h"
 
+#include "third_party/date/include/date/tz.h"
+#include "xenia/base/chrono.h"
 #include "xenia/base/logging.h"
 #include "xenia/cpu/thread_state.h"
 #include "xenia/kernel/kernel_state.h"
@@ -54,8 +56,9 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
     auto after = xe::chrono::hundrednanoseconds(-due_time);
     due_tp = date::clock_cast<WinSystemClock>(XSystemClock::now() + after);
   } else {
-    due_tp = date::clock_cast<WinSystemClock>(
-        XSystemClock::from_file_time(due_time));
+    auto due = XSystemClock::from_file_time(due_time);
+    due_tp =
+        date::clock_cast<WinSystemClock>(std::max(due, XSystemClock::now()));
   }
 
   // Stash routine for callback.

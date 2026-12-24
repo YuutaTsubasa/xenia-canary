@@ -298,10 +298,10 @@ enum class ColorRenderTargetFormat : uint32_t {
   k_8_8_8_8_GAMMA = 1,
   k_2_10_10_10 = 2,
   // 7e3 [0, 32) RGB, unorm alpha.
-  // http://fileadmin.cs.lth.se/cs/Personal/Michael_Doggett/talks/eg05-xenos-doggett.pdf
+  // https://fileadmin.cs.lth.se/cs/Personal/Michael_Doggett/talks/eg05-xenos-doggett.pdf
   k_2_10_10_10_FLOAT = 3,
   // Fixed point -32...32.
-  // http://www.students.science.uu.nl/~3220516/advancedgraphics/papers/inferred_lighting.pdf
+  // https://web.archive.org/web/20190923044616/http://www.students.science.uu.nl/~3220516/advancedgraphics/papers/inferred_lighting.pdf
   k_16_16 = 4,
   // Fixed point -32...32.
   k_16_16_16_16 = 5,
@@ -309,7 +309,7 @@ enum class ColorRenderTargetFormat : uint32_t {
   k_16_16_16_16_FLOAT = 7,
   k_2_10_10_10_AS_10_10_10_10 = 10,
   // 16-bit fixed point at half speed, with full blending.
-  // http://fileadmin.cs.lth.se/cs/Personal/Michael_Doggett/talks/unc-xenos-doggett.pdf
+  // https://fileadmin.cs.lth.se/cs/Personal/Michael_Doggett/talks/unc-xenos-doggett.pdf
   k_2_10_10_10_FLOAT_AS_16_16_16_16 = 12,
   k_32_FLOAT = 14,
   k_32_32_FLOAT = 15,
@@ -1077,6 +1077,7 @@ typedef enum {
   XE_GPU_TEXTURE_SWIZZLE_RRRR = XE_GPU_MAKE_TEXTURE_SWIZZLE(R, R, R, R),
   XE_GPU_TEXTURE_SWIZZLE_RGGG = XE_GPU_MAKE_TEXTURE_SWIZZLE(R, G, G, G),
   XE_GPU_TEXTURE_SWIZZLE_RGBB = XE_GPU_MAKE_TEXTURE_SWIZZLE(R, G, B, B),
+  XE_GPU_TEXTURE_SWIZZLE_RGBR = XE_GPU_MAKE_TEXTURE_SWIZZLE(R, G, B, R),
   XE_GPU_TEXTURE_SWIZZLE_RGBA = XE_GPU_MAKE_TEXTURE_SWIZZLE(R, G, B, A),
   XE_GPU_TEXTURE_SWIZZLE_0000 = XE_GPU_MAKE_TEXTURE_SWIZZLE(0, 0, 0, 0),
 } XE_GPU_TEXTURE_SWIZZLE;

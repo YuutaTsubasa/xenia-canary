@@ -12,13 +12,14 @@
 #include "xenia/base/byte_stream.h"
 #include "xenia/base/logging.h"
 #include "xenia/kernel/xobject.h"
+#include "xenia/kernel/xsocket.h"
 #include "xenia/kernel/xthread.h"
 
 namespace xe {
 namespace kernel {
 namespace util {
 
-ObjectTable::ObjectTable() {}
+ObjectTable::ObjectTable() = default;
 
 ObjectTable::~ObjectTable() { Reset(); }
 
@@ -144,6 +145,7 @@ X_STATUS ObjectTable::AddHandle(XObject* object, X_HANDLE* out_handle) {
         handle += XObject::kHandleHostBase;
       }
       object->handles().push_back(handle);
+      UpdateNativeCountsInLock(object);
 
       // Retain so long as the object is in the table.
       object->Retain();
@@ -189,6 +191,7 @@ X_STATUS ObjectTable::RetainHandle(X_HANDLE handle, uint64_t* out_generation) {
   }
 
   entry->handle_ref_count++;
+  UpdateNativeCountsInLock(entry->object);
   if (out_generation) {
     *out_generation = entry->generation;
   }
@@ -210,6 +213,7 @@ X_STATUS ObjectTable::ReleaseHandleInLock(X_HANDLE handle) {
     // No more references. Remove it from the table.
     return RemoveHandle(handle);
   }
+  UpdateNativeCountsInLock(entry->object);
 
   // FIXME: Return a status code telling the caller it wasn't released
   // (but not a failure code)
@@ -242,12 +246,22 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
       object->handles().erase(handle_entry);
     }
     object->UpdateNativeHandle(handle);
+    UpdateNativeCountsInLock(object);
 
     XELOGD("Removed handle:{:08X} for {}", handle, typeid(*object).name());
 
-    // Remove object name from mapping to prevent naming collision.
+    // The name lasts while the object has a handle, so it moves to another
+    // handle, like a duplicate, before it's removed.
     if (!object->name().empty()) {
-      RemoveNameMapping(object->name());
+      auto it = name_table_.find(string_key_insensitive(object->name()));
+
+      if (it != name_table_.end() && it->second == handle) {
+        if (object->handles().empty()) {
+          name_table_.erase(it);
+        } else {
+          it->second = object->handles().front();
+        }
+      }
     }
     // Release now that the object has been removed from the table.
     object->Release();
@@ -274,7 +288,20 @@ X_STATUS ObjectTable::OpenGuestHandle(X_HANDLE handle, const XObject* object,
   if (entry->guest_open_count >= 0) {
     ++entry->guest_open_count;
   }
+  UpdateNativeCountsInLock(entry->object);
   return X_STATUS_SUCCESS;
+}
+
+void ObjectTable::UpdateNativeCountsInLock(XObject* object) {
+  int32_t pointer_count = 0;
+  for (X_HANDLE handle : object->handles()) {
+    const ObjectTableEntry* entry = LookupTableInLock(handle);
+    if (entry && entry->object == object) {
+      pointer_count += entry->handle_ref_count;
+    }
+  }
+  object->SetNativeCounts(pointer_count,
+                          static_cast<int32_t>(object->handles().size()));
 }
 
 X_STATUS ObjectTable::ClaimGuestClose(X_HANDLE handle, const XObject* object,
@@ -344,12 +371,30 @@ void ObjectTable::PurgeAllObjects() {
   auto lock = global_critical_region_.Acquire();
   for (uint32_t slot = 0; slot < table_capacity_; slot++) {
     auto& entry = table_[slot];
-    if (entry.object) {
-      entry.handle_ref_count = 0;
-      entry.object->ReleaseHandle();
 
-      entry.object = nullptr;
+    if (!entry.object) {
+      continue;
     }
+
+    // Host threads (kernel dispatch, audio, GPU, etc.) outlive the title.
+    if (entry.object->type() == XObject::Type::Thread &&
+        !static_cast<XThread*>(entry.object)->is_guest_thread()) {
+      continue;
+    }
+
+    X_HANDLE handle = slot << 2;
+
+    if (entry.object->type() != XObject::Type::Socket) {
+      handle += XObject::kHandleBase;
+    } else {
+      // Terminated threads may still hold references to the socket, close it
+      // now so the next title can bind the same ports.
+      static_cast<XSocket*>(entry.object)->Close();
+    }
+
+    // Drop every reference to the handle so the table releases the object.
+    entry.handle_ref_count = 0;
+    RemoveHandle(handle);
   }
 }
 
@@ -476,17 +521,17 @@ X_HANDLE ObjectTable::TranslateHandle(X_HANDLE handle) {
 X_STATUS ObjectTable::AddNameMapping(const std::string_view name,
                                      X_HANDLE handle) {
   auto global_lock = global_critical_region_.Acquire();
-  if (name_table_.count(string_key_case(name))) {
+  if (name_table_.count(string_key_insensitive(name))) {
     return X_STATUS_OBJECT_NAME_COLLISION;
   }
-  name_table_.insert({string_key_case::create(name), handle});
+  name_table_.insert({string_key_insensitive::create(name), handle});
   return X_STATUS_SUCCESS;
 }
 
 void ObjectTable::RemoveNameMapping(const std::string_view name) {
   // Names are case-insensitive.
   auto global_lock = global_critical_region_.Acquire();
-  auto it = name_table_.find(string_key_case(name));
+  auto it = name_table_.find(string_key_insensitive(name));
   if (it != name_table_.end()) {
     name_table_.erase(it);
   }
@@ -496,7 +541,7 @@ X_STATUS ObjectTable::GetObjectByName(const std::string_view name,
                                       X_HANDLE* out_handle) {
   // Names are case-insensitive.
   auto global_lock = global_critical_region_.Acquire();
-  auto it = name_table_.find(string_key_case(name));
+  auto it = name_table_.find(string_key_insensitive(name));
   if (it == name_table_.end()) {
     *out_handle = X_INVALID_HANDLE_VALUE;
     return X_STATUS_OBJECT_NAME_NOT_FOUND;

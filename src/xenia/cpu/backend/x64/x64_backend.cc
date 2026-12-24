@@ -10,6 +10,7 @@
 #include "xenia/cpu/backend/x64/x64_backend.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 
 #include "third_party/capstone/include/capstone/capstone.h"
@@ -19,6 +20,7 @@
 #include "xenia/base/exception_handler.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/memory.h"
+#include "xenia/base/threading.h"
 #include "xenia/cpu/backend/x64/x64_assembler.h"
 #include "xenia/cpu/backend/x64/x64_code_cache.h"
 #include "xenia/cpu/backend/x64/x64_emitter.h"
@@ -49,6 +51,41 @@ namespace xe {
 namespace cpu {
 namespace backend {
 namespace x64 {
+
+// Range of the code cache holding guest functions, placed after the thunks
+// and helpers emitted at initialization.
+static std::atomic<uintptr_t> guest_code_begin = 0;
+static std::atomic<uintptr_t> guest_code_end = 0;
+
+// Whether a thread interrupted at host_pc can be unwound and exited (see
+// threading::SetTerminationSafeCodeCheck). Guest code holds no host locks and
+// has unwind info, which however only describes the prolog: the stack frame is
+// already released at the ret or jmp ending an epilog or a tail call, which
+// may be preceded by the stackpoint decrement. A rejected point only delays
+// the exit until the thread is interrupted again.
+static bool IsTerminationSafeGuestCode(uintptr_t host_pc) {
+  if (host_pc < guest_code_begin.load(std::memory_order_relaxed) ||
+      host_pc >= guest_code_end.load(std::memory_order_relaxed)) {
+    return false;
+  }
+
+  const uint8_t* code = reinterpret_cast<const uint8_t*>(host_pc);
+
+  switch (code[0]) {
+    case 0xC2:  // ret imm16
+    case 0xC3:  // ret
+    case 0xE9:  // jmp rel32
+    case 0xEB:  // jmp rel8
+      return false;
+    case 0xFF: {
+      // jmp r/m64 (/4) and dec r/m32 (/1, PopStackpoint).
+      const uint8_t reg = (code[1] >> 3) & 7;
+      return reg != 4 && reg != 1;
+    }
+    default:
+      return true;
+  }
+}
 
 // For positive normal inputs, the VMX reciprocal-square-root estimate ignores
 // the low 9 mantissa bits. The remaining 14 mantissa bits and the low exponent
@@ -358,6 +395,14 @@ bool X64Backend::Initialize(Processor* processor) {
 
   // Allocate some special indirections.
   code_cache_->CommitExecutableRange(0x9FFF0000, 0x9FFFFFFF);
+
+  // Everything placed from now on is guest code, which terminated threads can
+  // be unwound from on POSIX.
+  guest_code_begin = code_cache_->placed_code_end_address();
+  guest_code_end =
+      code_cache_->execute_base_address() + code_cache_->total_size();
+  threading::SetTerminationSafeCodeCheck(IsTerminationSafeGuestCode);
+  code_cache_->MarkGuestCodeStart();
 
   // Setup exception callback
   ExceptionHandler::Install(&ExceptionCallbackThunk, this);
@@ -676,7 +721,7 @@ X64HelperEmitter::X64HelperEmitter(X64Backend* backend,
                                    XbyakAllocator* allocator)
     : X64Emitter(backend, allocator) {}
 
-X64HelperEmitter::~X64HelperEmitter() {}
+X64HelperEmitter::~X64HelperEmitter() = default;
 void* X64HelperEmitter::EmitCurrentForOffsets(const _code_offsets& code_offsets,
                                               size_t stack_size) {
   EmitFunctionInfo func_info = {};
@@ -990,110 +1035,32 @@ ResolveFunctionThunk X64HelperEmitter::EmitResolveFunctionThunk() {
   return (ResolveFunctionThunk)fn;
 }
 // r11 = size of callers stack, r8 = return address w/ adjustment
-// i'm not proud of this code, but it shouldn't be executed frequently at all
+// Reached when code after a call finds the host stack misaligned. When
+// ResolveFunction sent a longjmp to a return site, it set the stackpoint depth
+// to just past the call of the function being continued, so put rsp back in
+// that function's frame: its entry rsp less its stack size. Anything else
+// misaligned is left as it is, as the newest stackpoint may not be this
+// function's.
 void* X64HelperEmitter::EmitGuestAndHostSynchronizeStackHelper() {
   _code_offsets code_offsets = {};
   code_offsets.prolog = getSize();
-  push(rbx);
-  mov(rbx, GetBackendCtxPtr(offsetof(X64BackendContext, stackpoints)));
+  Xbyak::Label no_longjmp;
+  btr(GetBackendFlagsPtr(), kX64BackendLongjmpPendingBit);
+  jnc(no_longjmp, T_NEAR);
   mov(eax,
       GetBackendCtxPtr(offsetof(X64BackendContext, current_stackpoint_depth)));
-
-  lea(ecx, ptr[eax - 1]);
-  mov(r9d, ptr[GetContextReg() + offsetof(ppc::PPCContext, r[1])]);
-
-  Xbyak::Label looper{};
-  Xbyak::Label loopout{};
-  Xbyak::Label signed_underflow{};
-  xor_(r12d, r12d);
-
-  // todo: should use Loop instruction here if hasFastLoop,
-  // currently xbyak does not support it but its super easy to modify xbyak to
-  //  have it
-  L(looper);
-  imul(edx, ecx, sizeof(X64BackendStackpoint));
-  mov(r10d, ptr[rbx + rdx + offsetof(X64BackendStackpoint, guest_stack_)]);
-
-  cmp(r10d, r9d);
-
-  jge(loopout, T_NEAR);
-
-  inc(r12d);
-
-  if (IsFeatureEnabled(kX64FlagsIndependentVars)) {
-    dec(ecx);
-  } else {
-    sub(ecx, 1);
-  }
-  js(signed_underflow, T_NEAR);  // should be impossible!!
-
-  jmp(looper, T_NEAR);
-  L(loopout);
-  Xbyak::Label skip_adjust{};
-  cmp(r12d, 1);  // should never happen?
-  jle(skip_adjust, T_NEAR);
-  Xbyak::Label we_good{};
-
-  // now we need to make sure that the return address matches
-
-  // mov(r9d, ptr[GetContextReg() + offsetof(ppc::PPCContext, lr)]);
-  pop(r9);  // guest retaddr
-  // r10d = the guest_stack
-  // while guest_stack is equal and return address is not equal, decrement
-
-  Xbyak::Label search_for_retaddr{};
-  Xbyak::Label we_good_but_increment{};
-  L(search_for_retaddr);
-
-  imul(edx, ecx, sizeof(X64BackendStackpoint));
-
-  cmp(r10d, ptr[rbx + rdx + offsetof(X64BackendStackpoint, guest_stack_)]);
-
-  jnz(we_good_but_increment, T_NEAR);
-
-  cmp(r9d,
-      ptr[rbx + rdx + offsetof(X64BackendStackpoint, guest_return_address_)]);
-  jz(we_good, T_NEAR);  // stack is equal, return address is equal, we've got
-                        // our destination stack
-  dec(ecx);
-  jmp(search_for_retaddr, T_NEAR);
-  Xbyak::Label checkbp{};
-
-  L(we_good_but_increment);
-  add(edx, sizeof(X64BackendStackpoint));
-  inc(ecx);
-  jmp(checkbp, T_NEAR);
-  L(we_good);
-  // we're popping this return address, so go down by one
-  sub(edx, sizeof(X64BackendStackpoint));
-  dec(ecx);
-  L(checkbp);
-  mov(rsp, ptr[rbx + rdx + offsetof(X64BackendStackpoint, host_stack_)]);
-  if (IsFeatureEnabled(kX64FlagsIndependentVars)) {
-    inc(ecx);
-  } else {
-    add(ecx, 1);
-  }
-
-  sub(rsp, r11);  // adjust stack
-
-  mov(GetBackendCtxPtr(offsetof(X64BackendContext, current_stackpoint_depth)),
-      ecx);  // set next stackpoint index to be after the one we restored to
+  mov(rcx, GetBackendCtxPtr(offsetof(X64BackendContext, stackpoints)));
+  dec(eax);
+  imul(eax, eax, sizeof(X64BackendStackpoint));
+  mov(rsp, ptr[rcx + rax + offsetof(X64BackendStackpoint, host_stack_)]);
+  sub(rsp, r11);
   jmp(r8);
-  L(skip_adjust);
-  pop(rbx);
-  jmp(r8);  // return to caller
+  L(no_longjmp);
+  jmp(r8);
   code_offsets.prolog_stack_alloc = getSize();
   code_offsets.body = getSize();
   code_offsets.epilog = getSize();
   code_offsets.tail = getSize();
-
-  L(signed_underflow);
-  // find a good, compact way to signal error here
-  //  maybe an invalid opcode that we execute, then detect in an exception
-  // handler?
-
-  this->DebugBreak();
   return EmitCurrentForOffsets(code_offsets);
 }
 

@@ -435,7 +435,7 @@ dword_result_t NetDll_WSAWaitForMultipleEvents_entry(dword_t num_events,
   X_STATUS result = 0;
   do {
     result = xboxkrnl::xeNtWaitForMultipleObjectsEx(
-        num_events, events, wait_all, 1, alertable,
+        num_events, events, wait_all, X_KPROCESSOR_MODE::UserMode, alertable,
         timeout != -1 ? &timeout_wait : nullptr);
   } while (result == X_STATUS_ALERTED);
 
@@ -752,6 +752,22 @@ dword_result_t NetDll_XHttpOpen_entry(dword_t caller, lpstring_t user_agent,
   return 0;
 }
 DECLARE_XAM_EXPORT1(NetDll_XHttpOpen, kNetworking, kStub);
+
+dword_result_t NetDll_XHttpConnect_entry(dword_t caller, dword_t session_handle,
+                                         lpstring_t server_name, dword_t port,
+                                         dword_t flags) {
+  // XHttpOpen always fails, so there is never a valid session.
+  XThread::SetLastError(12018);  // ERROR_XHTTP_INCORRECT_HANDLE_TYPE
+  return 0;
+}
+DECLARE_XAM_EXPORT1(NetDll_XHttpConnect, kNetworking, kStub);
+
+dword_result_t NetDll_XHttpDoWork_entry(dword_t caller, dword_t session_handle,
+                                        dword_t wait_ms) {
+  XThread::SetLastError(12018);  // ERROR_XHTTP_INCORRECT_HANDLE_TYPE
+  return 0;
+}
+DECLARE_XAM_EXPORT2(NetDll_XHttpDoWork, kNetworking, kStub, kHighFrequency);
 
 dword_result_t NetDll_socket_entry(dword_t caller, dword_t af, dword_t type,
                                    dword_t protocol) {
@@ -1090,7 +1106,7 @@ dword_result_t NetDll_recvfrom_entry(dword_t caller, dword_t socket_handle,
   }
   uint32_t native_fromlen = fromlen_ptr ? fromlen_ptr.value() : 0;
   int ret = socket->RecvFrom(buf_ptr, buf_len, flags, &native_from,
-                             fromlen_ptr ? &native_fromlen : 0);
+                             fromlen_ptr ? &native_fromlen : nullptr);
 
   if (from_ptr) {
     from_ptr->sin_family = native_from.sin_family;

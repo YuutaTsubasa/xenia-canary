@@ -1121,8 +1121,8 @@ LRESULT Win32Window::WndProc(HWND hWnd, UINT message, WPARAM wParam,
           ++path_size;             // Ensure space for the null terminator
           path.resize(path_size);  // Reserve space
           // Only getting first file dropped (other files ignored)
-          path_size =
-              DragQueryFileW(drop_handle, 0, (LPWSTR)&path[0], path_size);
+          path_size = DragQueryFileW(
+              drop_handle, 0, reinterpret_cast<LPWSTR>(&path[0]), path_size);
           if (path_size > 0) {
             path.resize(path_size);  // Will drop the null terminator
             FileDropEvent e(this, xe::to_path(path));
@@ -1192,6 +1192,39 @@ LRESULT Win32Window::WndProc(HWND hWnd, UINT message, WPARAM wParam,
         }
       }
     } break;
+    case WM_GETDPISCALEDSIZE: {
+      // By default, the entire window rectangle is scaled linearly, but the
+      // non-client area isn't, so the client area would get a slightly
+      // different size and aspect ratio. Scale only the client area instead.
+      if (IsFullscreen() || IsZoomed(hwnd_)) {
+        break;
+      }
+
+      RECT rect;
+      if (!GetClientRect(hwnd_, &rect)) {
+        break;
+      }
+
+      const UINT new_dpi = UINT(wParam);
+
+      // Rounding to the nearest so moving between monitors back and forth
+      // doesn't gradually change the size.
+      rect.right = ConvertPositionDpi(rect.right, new_dpi, dpi_);
+      rect.bottom = ConvertPositionDpi(rect.bottom, new_dpi, dpi_);
+
+      if (!AdjustWindowRectangle(rect, GetWindowLong(hwnd_, GWL_STYLE),
+                                 BOOL(GetMainMenu() != nullptr),
+                                 GetWindowLong(hwnd_, GWL_EXSTYLE), new_dpi)) {
+        break;
+      }
+
+      auto new_size = reinterpret_cast<SIZE*>(lParam);
+      new_size->cx = rect.right - rect.left;
+      new_size->cy = rect.bottom - rect.top;
+
+      return TRUE;
+    } break;
+
     case WM_DPICHANGED: {
       // Note that for some reason, WM_DPICHANGED is not sent when the window is
       // borderless fullscreen with per-monitor DPI awareness v1.
@@ -1434,7 +1467,8 @@ void Win32MenuItem::OnChildAdded(MenuItem* generic_child_item) {
           reinterpret_cast<LPCWSTR>(xe::to_utf16(child_item->text()).c_str()));
       break;
     case MenuItem::Type::kSeparator:
-      AppendMenuW(handle_, MF_SEPARATOR, UINT_PTR(child_item->handle_), 0);
+      AppendMenuW(handle_, MF_SEPARATOR, UINT_PTR(child_item->handle_),
+                  nullptr);
       break;
     case MenuItem::Type::kString:
       auto full_name = child_item->text();

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include "xenia/base/byte_order.h"
+#include "xenia/base/memory.h"
 
 namespace xe {
 namespace kernel {
@@ -86,7 +87,7 @@ enum X_TILT_STATUS_FLAGS : uint32_t {
 // Layout from 0x20 on as a title reads it (docs/kinect-pscam.md section 13).
 struct X_NUI_TILT_STATUS {
   be<uint32_t> buffer_size;
-  be<uint32_t> signature;      // 'XtSs'
+  be<fourcc_t> signature;      // 'XtSs'
   be<uint32_t> unknown_08[6];  // never read
   // Gravity from the accelerometer (x, y, z); only the direction is used.
   // The library reads the tilt angle as atan2(z, y).

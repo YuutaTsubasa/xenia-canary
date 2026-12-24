@@ -34,6 +34,10 @@
 #include "xenia/ui/windowed_app_context.h"
 #include "xenia/vfs/devices/host_path_device.h"
 
+#if XE_PLATFORM_LINUX
+#include "xenia/ui/desktop_entry_gtk.h"
+#endif  // XE_PLATFORM_LINUX
+
 // Available audio systems:
 #include "xenia/apu/nop/nop_audio_system.h"
 #if !XE_PLATFORM_ANDROID
@@ -63,6 +67,10 @@
 #if XE_PLATFORM_WIN32
 #include "xenia/hid/keyboard/keyboard_hid.h"
 #include "xenia/hid/xinput/xinput_hid.h"
+#endif  // XE_PLATFORM_WIN32
+
+#if XE_PLATFORM_WIN32
+#include "xenia/base/main_win.h"
 #endif  // XE_PLATFORM_WIN32
 
 #if XE_PLATFORM_WIN32
@@ -499,6 +507,25 @@ bool EmulatorApp::OnInitialize() {
 
   config::SetupConfig(storage_root);
 
+  // Honor a storage_root set in the config file, which is read only now.
+  if (!cvars::storage_root.empty()) {
+    const std::filesystem::path config_storage_root =
+        std::filesystem::absolute(cvars::storage_root);
+
+    if (config_storage_root != storage_root) {
+      storage_root = config_storage_root;
+      XELOGI("Storage root from config: {}", storage_root);
+    }
+  }
+
+#if XE_PLATFORM_LINUX
+  xe::ui::InstallDesktopEntry();
+#endif  // XE_PLATFORM_LINUX
+
+#if XE_PLATFORM_WIN32
+  xe::RequestWin32HighPerformance();
+#endif  // XE_PLATFORM_WIN32
+
 #if XE_ARCH_AMD64 == 1
   amd64::InitFeatureFlags();
 #elif XE_ARCH_ARM64 == 1
@@ -532,6 +559,10 @@ bool EmulatorApp::OnInitialize() {
   }
   cache_root = std::filesystem::absolute(cache_root);
   XELOGI("Host cache root: {}", cache_root);
+
+#if XE_PLATFORM_WIN32
+  xe::LogWin32StartupStatus();
+#endif  // XE_PLATFORM_WIN32
 
   if (cvars::discord) {
     discord::DiscordPresence::Initialize();
@@ -777,6 +808,19 @@ void EmulatorApp::EmulatorThread() {
   while (!emulator_thread_quit_requested_.load(std::memory_order_relaxed)) {
     xe::threading::Wait(emulator_thread_event_.get(), false);
     emulator_->WaitUntilExit();
+
+    switch (emulator_->ConsumeTitleExitRequest()) {
+      case Emulator::TitleExitRequest::kLaunchNext:
+        app_context().CallInUIThread(
+            [this]() { emulator_window_->LaunchNextTitle(); });
+        break;
+      case Emulator::TitleExitRequest::kDashboard:
+        app_context().CallInUIThread(
+            [this]() { emulator_window_->ExitToDashboard(); });
+        break;
+      case Emulator::TitleExitRequest::kNone:
+        break;
+    }
   }
 }
 

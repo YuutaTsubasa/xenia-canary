@@ -31,11 +31,10 @@ class SpirvShaderTranslator : public ShaderTranslator {
   union Modification {
     // If anything in this is structure is changed in a way not compatible with
     // the previous layout, invalidate the pipeline storages by increasing this
-    // version number (0xYYYYMMDD)!
-    // TODO(Triang3l): Change to 0xYYYYMMDD once it's out of the rapid
-    // prototyping stage (easier to do small granular updates with an
-    // incremental counter).
-    static constexpr uint32_t kVersion = 19;
+    // version number (0xYYYYMMDD)! The pipeline storage version is the
+    // maximum of this and PipelineDescription::kVersion, so this must be a
+    // date too, otherwise increasing it has no effect.
+    static constexpr uint32_t kVersion = 0x20261130;
 
     enum class DepthStencilMode : uint32_t {
       kNoModifiers,
@@ -436,6 +435,7 @@ class SpirvShaderTranslator : public ShaderTranslator {
     bool signed_zero_inf_nan_preserve_float32;
     bool denorm_flush_to_zero_float32;
     bool rounding_mode_rte_float32;
+    bool rounding_mode_rtz_float32;
 
     bool fragment_shader_sample_interlock;
 
@@ -651,7 +651,8 @@ class SpirvShaderTranslator : public ShaderTranslator {
   // float24 from the rasterizer's own depth (not guest oDepth), each sample
   // needs its own depth value for intersections to be antialiased.
   bool IsSampleRate() const {
-    return is_pixel_shader() && DSV_IsWritingFloat24Depth() &&
+    return is_pixel_shader() &&
+           (DSV_IsWritingFloat24Depth() || DSV_IsApplyingPolygonOffset()) &&
            !current_shader().writes_depth();
   }
 

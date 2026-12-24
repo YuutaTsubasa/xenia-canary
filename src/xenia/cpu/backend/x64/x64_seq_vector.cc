@@ -698,7 +698,7 @@ struct VECTOR_ADD
                   // If result is smaller than either of the inputs, we've
                   // overflowed (only need to check one input)
                   // if (src1 > res) then overflowed
-                  // http://locklessinc.com/articles/sat_arithmetic/
+                  // https://locklessinc.com/articles/sat_arithmetic/
                   // chrispy: todo - add xop stuff here
                   e.vpxor(e.xmm2, src1, e.GetXmmConstPtr(XMMSignMaskI32));
                   e.vpxor(e.xmm0, e.xmm1, e.GetXmmConstPtr(XMMSignMaskI32));
@@ -724,7 +724,7 @@ struct VECTOR_ADD
                   // Overflow results if two inputs are the same sign and the
                   // result isn't the same sign. if ((s32b)(~(src1 ^ src2) &
                   // (src1 ^ res)) < 0) then overflowed
-                  // http://locklessinc.com/articles/sat_arithmetic/
+                  // https://locklessinc.com/articles/sat_arithmetic/
                   e.vpxor(e.xmm2, src1, src2);
                   e.vpxor(e.xmm3, src1, e.xmm1);
                   e.vpandn(e.xmm2, e.xmm2, e.xmm3);
@@ -817,7 +817,7 @@ struct VECTOR_SUB
                   // If result is greater than either of the inputs, we've
                   // underflowed (only need to check one input)
                   // if (res > src1) then underflowed
-                  // http://locklessinc.com/articles/sat_arithmetic/
+                  // https://locklessinc.com/articles/sat_arithmetic/
                   e.vpxor(e.xmm2, src1, e.GetXmmConstPtr(XMMSignMaskI32));
                   e.vpxor(e.xmm0, e.xmm1, e.GetXmmConstPtr(XMMSignMaskI32));
                   e.vpcmpgtd(e.xmm0, e.xmm0, e.xmm2);
@@ -844,7 +844,7 @@ struct VECTOR_SUB
                   // opposite. If signs are opposite and result sign isn't the
                   // same as src1's sign, we've overflowed. if ((s32b)((src1 ^
                   // src2) & (src1 ^ res)) < 0) then overflowed
-                  // http://locklessinc.com/articles/sat_arithmetic/
+                  // https://locklessinc.com/articles/sat_arithmetic/
                   e.vpxor(e.xmm2, src1, src2);
                   e.vpxor(e.xmm3, src1, e.xmm1);
                   e.vpand(e.xmm2, e.xmm2, e.xmm3);
@@ -2809,9 +2809,12 @@ struct PACK : Sequence<PACK, I<OPCODE_PACK, V128Op, V128Op, V128Op>> {
     } else {
       src = i.src1;
     }
-    // Saturate.
+    // Saturate. A NaN packs as 0x8000, the minimum that unpacks back to a NaN,
+    // where the clamp would give 0x8001.
+    e.vcmpunordps(e.xmm2, src, src);
     e.vmaxps(i.dest, src, e.GetXmmConstPtr(XMMPackSHORT_Min));
     e.vminps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackSHORT_Max));
+    e.vblendvps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackSHORT_NaN), e.xmm2);
     // Pack.
     e.vpshufb(i.dest, i.dest, e.GetXmmConstPtr(XMMPackSHORT_2));
   }
@@ -2824,9 +2827,12 @@ struct PACK : Sequence<PACK, I<OPCODE_PACK, V128Op, V128Op, V128Op>> {
     } else {
       src = i.src1;
     }
-    // Saturate.
+    // Saturate. A NaN packs as 0x8000, the minimum that unpacks back to a NaN,
+    // where the clamp would give 0x8001.
+    e.vcmpunordps(e.xmm2, src, src);
     e.vmaxps(i.dest, src, e.GetXmmConstPtr(XMMPackSHORT_Min));
     e.vminps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackSHORT_Max));
+    e.vblendvps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackSHORT_NaN), e.xmm2);
     // Pack.
     e.vpshufb(i.dest, i.dest, e.GetXmmConstPtr(XMMPackSHORT_4));
   }
@@ -2841,9 +2847,13 @@ struct PACK : Sequence<PACK, I<OPCODE_PACK, V128Op, V128Op, V128Op>> {
     } else {
       src = i.src1;
     }
-    // Saturate.
+    // Saturate. A NaN packs as the minimum, 0x200, which unpacks back to a
+    // NaN, where the clamp would give 0x201 (and 0 for W).
+    e.vcmpunordps(e.xmm2, src, src);
     e.vmaxps(i.dest, src, e.GetXmmConstPtr(XMMPackUINT_2101010_MinUnpacked));
     e.vminps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackUINT_2101010_MaxUnpacked));
+    e.vblendvps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackUINT_2101010_NaN),
+                e.xmm2);
     // Remove the unneeded bits of the floats.
     e.vpand(i.dest, e.GetXmmConstPtr(XMMPackUINT_2101010_MaskUnpacked));
     if (e.IsFeatureEnabled(kX64EmitAVX2)) {
@@ -2876,10 +2886,14 @@ struct PACK : Sequence<PACK, I<OPCODE_PACK, V128Op, V128Op, V128Op>> {
     } else {
       src = i.src1;
     }
-    // Saturate.
+    // Saturate. A NaN packs as the minimum, 0x80000, which unpacks back to a
+    // NaN, where the clamp would give 0x80001 (and 0 for W).
+    e.vcmpunordps(e.xmm2, src, src);
     e.vmaxps(i.dest, src, e.GetXmmConstPtr(XMMPackULONG_4202020_MinUnpacked));
     e.vminps(i.dest, i.dest,
              e.GetXmmConstPtr(XMMPackULONG_4202020_MaxUnpacked));
+    e.vblendvps(i.dest, i.dest, e.GetXmmConstPtr(XMMPackULONG_4202020_NaN),
+                e.xmm2);
     // Remove the unneeded bits of the floats (so excess nibbles will also be
     // cleared).
     e.vpand(i.dest, e.GetXmmConstPtr(XMMPackULONG_4202020_MaskUnpacked));

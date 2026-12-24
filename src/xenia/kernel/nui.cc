@@ -15,7 +15,7 @@
 
 namespace xe {
 namespace kernel {
-NUIController::NUIController() {};
+NUIController::NUIController() = default;
 bool NUIController::NuiInitialized() {
   // With a motion-capture device chosen, the Kinect is ready when that
   // device runs.

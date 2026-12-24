@@ -85,6 +85,10 @@ class EmulatorWindow {
   void OnEmulatorInitialized();
 
   xe::X_STATUS RunTitle(const std::filesystem::path& path_to_file);
+  // Replaces the exited title with the one it requested through XAM.
+  xe::X_STATUS LaunchNextTitle();
+  // Cleans up after a title that exited to the dashboard, leaving Xenia open.
+  void ExitToDashboard();
   void UpdateTitle();
   void SetFullscreen(bool fullscreen);
   void ToggleFullscreen();
@@ -92,7 +96,7 @@ class EmulatorWindow {
 
   void TakeScreenshot();
   void ExportScreenshot(const xe::ui::RawImage& image);
-  void SaveImage(const std::filesystem::path& path,
+  bool SaveImage(const std::filesystem::path& path,
                  const xe::ui::RawImage& image);
 
   void ToggleProfilesConfigDialog();
@@ -261,6 +265,7 @@ class EmulatorWindow {
   void OnMouseUp(const ui::MouseEvent& e);
   void FileOpen();
   void FileClose();
+  void ClearLoaderData();
   void InstallContent();
   void ExtractZarchive();
   void CreateZarchive();
@@ -297,6 +302,9 @@ class EmulatorWindow {
 
   void ClearDialogs();
 
+  void OnFrameRateUpdated();
+  void ToggleFrameRateOverlay();
+
   Emulator* emulator_;
   ui::WindowedAppContext& app_context_;
   EmulatorWindowListener window_listener_;
@@ -312,6 +320,8 @@ class EmulatorWindow {
 
   std::string base_title_;
   bool initializing_shader_storage_ = false;
+
+  std::atomic<bool> frame_rate_update_pending_ = false;
 
   std::unique_ptr<DisplayConfigDialog> display_config_dialog_;
   std::unique_ptr<ConsoleSettingsDialog> console_settings_dialog_;

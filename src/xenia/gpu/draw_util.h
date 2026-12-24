@@ -107,6 +107,24 @@ static bool IsPrimitivePolygonal(const RegisterFile& regs) {
       regs.Get<reg::VGT_DRAW_INITIATOR>().prim_type);
 }
 
+inline bool IsZClipped(const RegisterFile& regs,
+                       xenos::PrimitiveType guest_primitive_type) {
+  return !regs.Get<reg::PA_CL_CLIP_CNTL>().clip_disable &&
+         guest_primitive_type != xenos::PrimitiveType::kRectangleList;
+}
+
+// The UCP_ENA_# bits of the user clip planes that apply to the draw.
+inline uint32_t GetUserClipPlanes(const RegisterFile& regs,
+                                  xenos::PrimitiveType guest_primitive_type) {
+  auto pa_cl_clip_cntl = regs.Get<reg::PA_CL_CLIP_CNTL>();
+  if (pa_cl_clip_cntl.clip_disable ||
+      guest_primitive_type == xenos::PrimitiveType::kRectangleList) {
+    return 0;
+  }
+
+  return pa_cl_clip_cntl.ucp_ena;
+}
+
 // Whether with the current state, any samples to rasterize (for any reason, not
 // only to write something to a render target, but also to do sample counting or
 // pixel shader memexport) can be generated. Finally dropping draw calls can
@@ -285,10 +303,13 @@ struct HostDepthPolygonOffset {
 // bias is applied via host fixed function polygon offset, like static decals in
 // UE3 and Halo engine titles. Host space offsets are computed so that the depth
 // bias is applied via shader depth output instead.
+// host_constant_offset_inexact: the host constant bias unit differs from the
+// guest one, so any constant offset goes to the shader.
 bool GetHostDepthPolygonOffsetIfNeeded(
     const RegisterFile& regs, bool primitive_polygonal,
     reg::RB_DEPTHCONTROL normalized_depth_control,
-    uint32_t normalized_color_mask, HostDepthPolygonOffset& polygon_offset_out);
+    uint32_t normalized_color_mask, bool host_constant_offset_inexact,
+    HostDepthPolygonOffset& polygon_offset_out);
 
 // For hosts not supporting separate front and back polygon offsets, returns the
 // polygon offset for the face which likely needs the offset the most (and that
@@ -365,6 +386,7 @@ struct GetViewportInfoArgs {
           uint32_t draw_resolution_scale_y : 3;
           xenos::MsaaSamples msaa_samples : xenos::kMsaaSamplesBits;
           uint32_t xenos_sample_positions : 1;
+          uint32_t z_unclipped : 1;
         };
         uint32_t packed_portions;
       };

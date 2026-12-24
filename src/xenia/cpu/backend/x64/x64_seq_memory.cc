@@ -1190,7 +1190,9 @@ static void MMIOAwareStore(void* _ctx, unsigned int guestaddr, T value) {
   if (swap) {
     value = xe::byte_swap(value);
   }
-  if (guestaddr >= 0xE0000000) {
+  // With 4 KB host pages the 0xE0000000 view mapping already has the offset.
+  if (guestaddr >= 0xE0000000 &&
+      xe::memory::allocation_granularity() > 0x1000) {
     guestaddr += 0x1000;
   }
 
@@ -1212,7 +1214,8 @@ template <typename T, bool swap>
 static T MMIOAwareLoad(void* _ctx, unsigned int guestaddr) {
   T value;
 
-  if (guestaddr >= 0xE0000000) {
+  if (guestaddr >= 0xE0000000 &&
+      xe::memory::allocation_granularity() > 0x1000) {
     guestaddr += 0x1000;
   }
 
@@ -1266,10 +1269,10 @@ struct LOAD_OFFSET_I32
     : Sequence<LOAD_OFFSET_I32, I<OPCODE_LOAD_OFFSET, I32Op, I64Op, I64Op>> {
   static void Emit(X64Emitter& e, const EmitArgType& i) {
     if (IsPossibleMMIOInstruction(e, i.instr)) {
-      void* addrptr = (void*)&MMIOAwareLoad<uint32_t, false>;
+      void* addrptr = reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, false>);
 
       if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-        addrptr = (void*)&MMIOAwareLoad<uint32_t, true>;
+        addrptr = reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, true>);
       }
       if (i.src1.is_constant) {
         e.mov(e.GetNativeParam(0).cvt32(), (uint32_t)i.src1.constant());
@@ -1305,9 +1308,10 @@ struct LOAD_OFFSET_I32
         e.cmp(e.eax, 0x7FFFFFFF);
         e.ja(normal_access, e.T_NEAR);
         // MMIO path
-        void* mmio_fn = (void*)&MMIOAwareLoad<uint32_t, false>;
+        void* mmio_fn =
+            reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, false>);
         if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-          mmio_fn = (void*)&MMIOAwareLoad<uint32_t, true>;
+          mmio_fn = reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, true>);
         }
         e.mov(e.GetNativeParam(0).cvt32(), e.eax);
         e.CallNativeSafe(mmio_fn);
@@ -1404,10 +1408,10 @@ struct STORE_OFFSET_I32
                I<OPCODE_STORE_OFFSET, VoidOp, I64Op, I64Op, I32Op>> {
   static void Emit(X64Emitter& e, const EmitArgType& i) {
     if (IsPossibleMMIOInstruction(e, i.instr)) {
-      void* addrptr = (void*)&MMIOAwareStore<uint32_t, false>;
+      void* addrptr = reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, false>);
 
       if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-        addrptr = (void*)&MMIOAwareStore<uint32_t, true>;
+        addrptr = reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, true>);
       }
       if (i.src1.is_constant) {
         e.mov(e.GetNativeParam(0).cvt32(), i.src1.constant());
@@ -1446,9 +1450,10 @@ struct STORE_OFFSET_I32
         e.cmp(e.eax, 0x7FFFFFFF);
         e.ja(normal_access, e.T_NEAR);
         // MMIO path
-        void* mmio_fn = (void*)&MMIOAwareStore<uint32_t, false>;
+        void* mmio_fn =
+            reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, false>);
         if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-          mmio_fn = (void*)&MMIOAwareStore<uint32_t, true>;
+          mmio_fn = reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, true>);
         }
         e.mov(e.GetNativeParam(0).cvt32(), e.eax);
         if (i.src3.is_constant) {
@@ -1555,10 +1560,10 @@ struct LOAD_I16 : Sequence<LOAD_I16, I<OPCODE_LOAD, I16Op, I64Op>> {
 struct LOAD_I32 : Sequence<LOAD_I32, I<OPCODE_LOAD, I32Op, I64Op>> {
   static void Emit(X64Emitter& e, const EmitArgType& i) {
     if (IsPossibleMMIOInstruction(e, i.instr)) {
-      void* addrptr = (void*)&MMIOAwareLoad<uint32_t, false>;
+      void* addrptr = reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, false>);
 
       if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-        addrptr = (void*)&MMIOAwareLoad<uint32_t, true>;
+        addrptr = reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, true>);
       }
       if (i.src1.is_constant) {
         e.mov(e.GetNativeParam(0).cvt32(), (uint32_t)i.src1.constant());
@@ -1583,9 +1588,10 @@ struct LOAD_I32 : Sequence<LOAD_I32, I<OPCODE_LOAD, I32Op, I64Op>> {
         e.cmp(e.eax, 0x7FFFFFFF);
         e.ja(normal_access, e.T_NEAR);
         // MMIO path
-        void* mmio_fn = (void*)&MMIOAwareLoad<uint32_t, false>;
+        void* mmio_fn =
+            reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, false>);
         if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-          mmio_fn = (void*)&MMIOAwareLoad<uint32_t, true>;
+          mmio_fn = reinterpret_cast<void*>(&MMIOAwareLoad<uint32_t, true>);
         }
         e.mov(e.GetNativeParam(0).cvt32(), e.eax);
         e.CallNativeSafe(mmio_fn);
@@ -1742,10 +1748,10 @@ struct STORE_I16 : Sequence<STORE_I16, I<OPCODE_STORE, VoidOp, I64Op, I16Op>> {
 struct STORE_I32 : Sequence<STORE_I32, I<OPCODE_STORE, VoidOp, I64Op, I32Op>> {
   static void Emit(X64Emitter& e, const EmitArgType& i) {
     if (IsPossibleMMIOInstruction(e, i.instr)) {
-      void* addrptr = (void*)&MMIOAwareStore<uint32_t, false>;
+      void* addrptr = reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, false>);
 
       if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-        addrptr = (void*)&MMIOAwareStore<uint32_t, true>;
+        addrptr = reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, true>);
       }
       if (i.src1.is_constant) {
         e.mov(e.GetNativeParam(0).cvt32(), (uint32_t)i.src1.constant());
@@ -1774,9 +1780,10 @@ struct STORE_I32 : Sequence<STORE_I32, I<OPCODE_STORE, VoidOp, I64Op, I32Op>> {
         e.cmp(e.eax, 0x7FFFFFFF);
         e.ja(normal_access, e.T_NEAR);
         // MMIO path
-        void* mmio_fn = (void*)&MMIOAwareStore<uint32_t, false>;
+        void* mmio_fn =
+            reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, false>);
         if (i.instr->flags & LoadStoreFlags::LOAD_STORE_BYTE_SWAP) {
-          mmio_fn = (void*)&MMIOAwareStore<uint32_t, true>;
+          mmio_fn = reinterpret_cast<void*>(&MMIOAwareStore<uint32_t, true>);
         }
         e.mov(e.GetNativeParam(0).cvt32(), e.eax);
         if (i.src2.is_constant) {

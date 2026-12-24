@@ -238,16 +238,14 @@ dword_result_t NtResumeThread_entry(dword_t handle,
 DECLARE_XBOXKRNL_EXPORT1(NtResumeThread, kThreading, kImplemented);
 
 dword_result_t KeResumeThread_entry(pointer_t<X_KTHREAD> thread_ptr) {
-  X_STATUS result = X_STATUS_SUCCESS;
+  uint32_t previous_suspend_count = 0;
   auto thread = XObject::GetNativeObject<XThread>(kernel_state(), thread_ptr,
                                                   ThreadObject);
   if (thread) {
-    result = thread->Resume();
-  } else {
-    result = X_STATUS_INVALID_HANDLE;
+    thread->Resume(&previous_suspend_count);
   }
 
-  return result;
+  return previous_suspend_count;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeResumeThread, kThreading, kImplemented);
 
@@ -277,8 +275,7 @@ dword_result_t NtSuspendThread_entry(dword_t handle,
 
         if (is_self_suspend) {
           XELOGD("Thread {:X} self-suspending", thread->handle());
-          suspend_count = thread->SelfSuspend();
-          result = X_STATUS_SUCCESS;
+          result = thread->SelfSuspend(&suspend_count);
           XELOGD("Thread {:X} resumed", thread->handle());
         } else {
           result = thread->Suspend(&suspend_count);
@@ -294,7 +291,7 @@ dword_result_t NtSuspendThread_entry(dword_t handle,
     return X_STATUS_INVALID_HANDLE;
   }
 
-  if (suspend_count_ptr) {
+  if (suspend_count_ptr && XSUCCEEDED(result)) {
     *suspend_count_ptr = suspend_count;
   }
 
@@ -884,7 +881,7 @@ dword_result_t NtReleaseMutant_entry(dword_t mutant_handle,
   auto mutant =
       kernel_state()->object_table()->LookupObject<XMutant>(mutant_handle);
   if (mutant) {
-    mutant->ReleaseMutant(priority_increment, abandon, wait);
+    result = mutant->ReleaseMutant(priority_increment, abandon, wait);
   } else {
     result = X_STATUS_INVALID_HANDLE;
   }
@@ -1351,6 +1348,7 @@ void xeKfLowerIrql(PPCContext* ctx, unsigned char new_irql) {
   if (new_irql < 2) {
     // the called function does a ton of other stuff including changing the
     // irql and interrupt_related
+    kernel_state()->RunQueuedDpcs(ctx);
   }
 }
 // irql is supposed to be per thread afaik...
@@ -1694,44 +1692,25 @@ void xeKeRunDpc(uint32_t dpc_ptr, uint32_t arg1, uint32_t arg2) {
 }
 
 dword_result_t KeInsertQueueDpc_entry(pointer_t<XDPC> dpc, dword_t arg1,
-                                      dword_t arg2) {
-  uint32_t list_entry_ptr = dpc.guest_address() + 4;
+                                      dword_t arg2,
+                                      const ppc_context_t& ppc_context) {
+  if (!kernel_state()->QueueDpc(static_cast<uint32_t>(ppc_context->r[13]),
+                                dpc.guest_address())) {
+    return 0;
+  }
 
-  // Lock dispatcher.
-  auto global_lock = xe::global_critical_region::AcquireDirect();
-  auto dpc_list = kernel_state()->dpc_list();
-
-  // Prep DPC.
   dpc->arg1 = (uint32_t)arg1;
   dpc->arg2 = (uint32_t)arg2;
 
-  dpc_list->Insert(list_entry_ptr);
-
-  // Dispatch the DPC inline on the calling thread.  On real hardware DPCs
-  // are deferred to DISPATCH_IRQL on the target processor, but DPC routines
-  // access per-CPU state via r13 (KPCR) so they must run on a thread whose
-  // KPCR is valid for the target CPU.  The calling thread's KPCR satisfies
-  // this for the common case (desired_cpu_number == 0, meaning current CPU).
-  // Inline dispatch also avoids latency issues with shared work queues.
-  xeKeRunDpc(dpc.guest_address(), arg1, arg2);
-
+  // DPC routines use the KPCR, so they run on the thread that queued them, at
+  // once below DISPATCH_LEVEL or else once its IRQL drops.
+  kernel_state()->RunQueuedDpcs(ppc_context);
   return 1;
 }
 DECLARE_XBOXKRNL_EXPORT2(KeInsertQueueDpc, kThreading, kImplemented, kSketchy);
 
 dword_result_t KeRemoveQueueDpc_entry(pointer_t<XDPC> dpc) {
-  bool result = false;
-
-  uint32_t list_entry_ptr = dpc.guest_address() + 4;
-
-  auto global_lock = xe::global_critical_region::AcquireDirect();
-  auto dpc_list = kernel_state()->dpc_list();
-  if (dpc_list->IsQueued(list_entry_ptr)) {
-    dpc_list->Remove(list_entry_ptr);
-    result = true;
-  }
-
-  return result ? 1 : 0;
+  return kernel_state()->DequeueDpc(dpc.guest_address()) ? 1 : 0;
 }
 DECLARE_XBOXKRNL_EXPORT1(KeRemoveQueueDpc, kThreading, kImplemented);
 
@@ -1771,7 +1750,8 @@ void ExAcquireReadWriteLockExclusive_entry(pointer_t<X_ERWLOCK> lock_ptr,
   lock_ptr->writers_waiting_count++;
 
   xeKeKfReleaseSpinLock(ppc_context, &lock_ptr->spin_lock, old_irql);
-  xeKeWaitForSingleObject(&lock_ptr->writer_event, 7, 0, 0, nullptr);
+  xeKeWaitForSingleObject(&lock_ptr->writer_event, 7,
+                          X_KPROCESSOR_MODE::KernelMode, 0, nullptr);
 }
 DECLARE_XBOXKRNL_EXPORT2(ExAcquireReadWriteLockExclusive, kThreading,
                          kImplemented, kBlocking);
@@ -1809,7 +1789,8 @@ void ExAcquireReadWriteLockShared_entry(pointer_t<X_ERWLOCK> lock_ptr,
   lock_ptr->readers_waiting_count++;
 
   xeKeKfReleaseSpinLock(ppc_context, &lock_ptr->spin_lock, old_irql);
-  xeKeWaitForSingleObject(&lock_ptr->reader_semaphore, 7, 0, 0, nullptr);
+  xeKeWaitForSingleObject(&lock_ptr->reader_semaphore, 7,
+                          X_KPROCESSOR_MODE::KernelMode, 0, nullptr);
 }
 DECLARE_XBOXKRNL_EXPORT2(ExAcquireReadWriteLockShared, kThreading, kImplemented,
                          kBlocking);
@@ -1888,7 +1869,8 @@ pointer_result_t InterlockedPushEntrySList_entry(
     entry->next = old_hdr.next.next;
     new_hdr.next.next = entry.guest_address();
   } while (
-      !xe::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
+      !xe::atomic_cas(*reinterpret_cast<uint64_t*>(&old_hdr),
+                      *reinterpret_cast<uint64_t*>(&new_hdr),
                       reinterpret_cast<uint64_t*>(plist_ptr.host_address())));
 
   return old_head;
@@ -1916,7 +1898,8 @@ pointer_result_t InterlockedPopEntrySList_entry(
     new_hdr.next.next = next->next;
     new_hdr.sequence = old_hdr.sequence;
   } while (
-      !xe::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
+      !xe::atomic_cas(*reinterpret_cast<uint64_t*>(&old_hdr),
+                      *reinterpret_cast<uint64_t*>(&new_hdr),
                       reinterpret_cast<uint64_t*>(plist_ptr.host_address())));
 
   return popped;
@@ -1938,7 +1921,8 @@ pointer_result_t InterlockedFlushSList_entry(
     new_hdr.depth = 0;
     new_hdr.sequence = 0;
   } while (
-      !xe::atomic_cas(*(uint64_t*)(&old_hdr), *(uint64_t*)(&new_hdr),
+      !xe::atomic_cas(*reinterpret_cast<uint64_t*>(&old_hdr),
+                      *reinterpret_cast<uint64_t*>(&new_hdr),
                       reinterpret_cast<uint64_t*>(plist_ptr.host_address())));
 
   return first;
