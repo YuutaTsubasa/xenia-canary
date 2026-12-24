@@ -37,13 +37,14 @@ DEFINE_bool(motion_tracker_readback, true,
             "skeleton tracker needs it: without it the game may not find the "
             "player, or only guesses where the hands are.",
             "HID");
-DEFINE_string(motion_tracker_resolve_readback, "fast",
+DEFINE_string(motion_tracker_resolve_readback, "full",
               "While a game uses the Kinect camera, read back its resolves "
               "(render-to-texture copies) at least this way, whatever "
               "readback_resolve says: fast, full or none. The game's skeleton "
               "tracker reads one on the CPU; with none it never finds the "
-              "player. fast hands it the previous frame's copy, full waits "
-              "for the GPU at every resolve.",
+              "player. full copies a resolve when the CPU first touches it; "
+              "fast hands over the previous frame's copy, and then the "
+              "tracker often guesses where a raised hand is.",
               "HID");
 
 namespace {
