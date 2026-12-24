@@ -10,6 +10,7 @@
 #include "xenia/hid/motion/test_device.h"
 
 #include <cmath>
+#include <utility>
 
 #include "third_party/catch/include/catch.hpp"
 
@@ -99,6 +100,21 @@ TEST_CASE("The test player can hold a hand anywhere", "[motion][test_device]") {
   REQUIRE(moved[1] == Approx(0.04f));
   moved = TestMotionDevice::MoveTowards(moved, {0, 0.1f, 0}, 0.1f);
   REQUIRE(moved[1] == 0.1f);
+}
+
+TEST_CASE("The test player's left arm is the right one in a mirror",
+          "[motion][test_device]") {
+  Body body = TestMotionDevice::PointingPlayer({0.1f, 0.2f, 0.4f});
+  TestMotionDevice::PointArm(body, {0.1f, 0.2f, 0.4f}, true);
+  for (auto [left, right] : {std::pair(Joint::kElbowLeft, Joint::kElbowRight),
+                             std::pair(Joint::kWristLeft, Joint::kWristRight),
+                             std::pair(Joint::kHandLeft, Joint::kHandRight)}) {
+    const auto& l = body.joints[size_t(left)];
+    const auto& r = body.joints[size_t(right)];
+    REQUIRE(l[0] == Approx(-r[0]));
+    REQUIRE(l[1] == Approx(r[1]));
+    REQUIRE(l[2] == Approx(r[2]));
+  }
 }
 
 }  // namespace xe::hid::motion::test

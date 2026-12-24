@@ -33,7 +33,10 @@ DEFINE_path(motion_test_point_file, "",
             "again for every frame: how many metres to the right of, above "
             "and in front of the right shoulder the player holds the right "
             "hand. Change it while a title runs to work its menus with the "
-            "hand cursor. While there is no such file the player does what "
+            "hand cursor. Three more numbers, to the left of, above and in "
+            "front of the left shoulder, move the left hand too, and a "
+            "seventh is how many metres a second the hands move (1.2 "
+            "without it). While there is no such file the player does what "
             "the other motion_test settings say.",
             "HID");
 DEFINE_double(motion_test_sensor_height, 0.9,
@@ -98,12 +101,27 @@ bool TestMotionDevice::GetNewestFrame(SensorFrame& frame) {
       point_target_.reset();
     } else if (file >> target[0] >> target[1] >> target[2]) {
       point_target_ = target;
+      std::array<float, 3> left;
+      if (file >> left[0] >> left[1] >> left[2]) {
+        point_target_left_ = left;
+        float speed;
+        point_speed_ = file >> speed ? speed : kPointSpeed;
+      } else {
+        point_target_left_.reset();
+        point_speed_ = kPointSpeed;
+      }
     }
     // The last target also stands while the file is being rewritten.
     if (point_target_) {
       // Gently: a title's tracker loses a hand that jumps.
-      point_hand_ = MoveTowards(point_hand_, *point_target_, 0.04f);
+      const float most = point_speed_ / 30.0f;
+      point_hand_ = MoveTowards(point_hand_, *point_target_, most);
       player = PointingPlayer(point_hand_);
+      if (point_target_left_) {
+        point_hand_left_ =
+            MoveTowards(point_hand_left_, *point_target_left_, most);
+        PointArm(player, point_hand_left_, true);
+      }
     }
   }
   // The players stand on the floor below a sensor 0.9 m up, 2.5 m away.
@@ -206,20 +224,28 @@ Body TestMotionDevice::HandAboveHeadPlayer(double seconds) {
 
 Body TestMotionDevice::PointingPlayer(const std::array<float, 3>& hand) {
   Body body = StandingPlayer();
+  PointArm(body, hand, false);
+  return body;
+}
+
+void TestMotionDevice::PointArm(Body& body, const std::array<float, 3>& hand,
+                                bool left) {
   const std::array<float, 3> shoulder =
-      body.joints[size_t(Joint::kShoulderRight)];
+      body.joints[size_t(left ? Joint::kShoulderLeft : Joint::kShoulderRight)];
+  // The left arm is the right one in a mirror.
+  const float side = left ? -1.0f : 1.0f;
   // Two equal halves, as long together as the standing arm; a hand farther
   // away than that ends up at arm's length.
   constexpr float kHalf = 0.3f;
   float reach = std::hypot(hand[0], hand[1], hand[2]);
   float scale = std::min(1.0f, 2.0f * kHalf / std::max(reach, 0.01f));
   // Towards the sensor is a smaller z.
-  const std::array<float, 3> to_hand = {hand[0] * scale, hand[1] * scale,
+  const std::array<float, 3> to_hand = {hand[0] * scale * side, hand[1] * scale,
                                         -hand[2] * scale};
   reach = std::max(reach * scale, 0.01f);
   // The elbow bends down and a little outwards, square to the line from
   // shoulder to hand.
-  std::array<float, 3> bend = {0.5f, -1.0f, 0.0f};
+  std::array<float, 3> bend = {0.5f * side, -1.0f, 0.0f};
   float along = (bend[0] * to_hand[0] + bend[1] * to_hand[1]) / (reach * reach);
   for (int i = 0; i < 3; ++i) {
     bend[i] -= along * to_hand[i];
@@ -230,12 +256,13 @@ Body TestMotionDevice::PointingPlayer(const std::array<float, 3>& hand) {
       bend_length;
   for (int i = 0; i < 3; ++i) {
     float elbow = to_hand[i] * 0.5f + bend[i] * out;
-    body.joints[size_t(Joint::kElbowRight)][i] = shoulder[i] + elbow;
-    body.joints[size_t(Joint::kWristRight)][i] =
+    body.joints[size_t(left ? Joint::kElbowLeft : Joint::kElbowRight)][i] =
+        shoulder[i] + elbow;
+    body.joints[size_t(left ? Joint::kWristLeft : Joint::kWristRight)][i] =
         shoulder[i] + elbow + (to_hand[i] - elbow) * 0.75f;
-    body.joints[size_t(Joint::kHandRight)][i] = shoulder[i] + to_hand[i];
+    body.joints[size_t(left ? Joint::kHandLeft : Joint::kHandRight)][i] =
+        shoulder[i] + to_hand[i];
   }
-  return body;
 }
 
 std::array<float, 3> TestMotionDevice::MoveTowards(
