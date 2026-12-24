@@ -536,7 +536,12 @@ void GetScissor(const RegisterFile& XE_RESTRICT regs,
 // Whether a draw must wait for its pipeline being created asynchronously: the
 // surface is at most this wide (160 pixels without MSAA). Small surfaces are
 // mostly data kept past the frame, like 1x1 eye adaptation history.
+// Such data may also be drawn to a corner of a wide surface, so a draw with a
+// viewport at most this many pixels wide and tall waits too. Kinect Sports:
+// Season Two makes its 16x16x16 color grading table that way, once per match,
+// and without it the whole scene is black.
 inline constexpr uint32_t kAsyncPipelineWaitMaxPitchTiles = 2;
+inline constexpr float kAsyncPipelineWaitMaxViewportSize = 256.0f;
 bool IsAsyncPipelineWaitNeededForDraw(const RegisterFile& XE_RESTRICT regs);
 
 // Returns the window offset in 32bpp tiles, doubled for 64bpp color, when it

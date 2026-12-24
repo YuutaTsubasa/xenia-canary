@@ -954,7 +954,23 @@ bool IsAsyncPipelineWaitNeededForDraw(const RegisterFile& XE_RESTRICT regs) {
                                    (xenos::kEdramTileWidthSamples - 1)) /
                                   xenos::kEdramTileWidthSamples;
 
-  return pitch_tiles_at_32bpp <= kAsyncPipelineWaitMaxPitchTiles;
+  if (pitch_tiles_at_32bpp <= kAsyncPipelineWaitMaxPitchTiles) {
+    return true;
+  }
+
+  // Without the viewport scale, the vertices are in pixels, and the size of the
+  // draw is not known here.
+  auto pa_cl_vte_cntl = regs.Get<reg::PA_CL_VTE_CNTL>();
+  if (!pa_cl_vte_cntl.vport_x_scale_ena || !pa_cl_vte_cntl.vport_y_scale_ena) {
+    return false;
+  }
+  // The scale is half the size.
+  float viewport_width =
+      std::abs(regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_XSCALE)) * 2.0f;
+  float viewport_height =
+      std::abs(regs.Get<float>(XE_GPU_REG_PA_CL_VPORT_YSCALE)) * 2.0f;
+  return viewport_width <= kAsyncPipelineWaitMaxViewportSize &&
+         viewport_height <= kAsyncPipelineWaitMaxViewportSize;
 }
 
 int32_t GetWindowOffsetTiles(const RegisterFile& XE_RESTRICT regs,
