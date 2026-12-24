@@ -57,6 +57,8 @@ class KinectCamera {
   // Whether a camera is there for the title. Opens the host device the
   // first time it is asked.
   bool CameraPresent();
+  // Whether the running title has started the camera at least once.
+  bool UsedByTitle() const { return used_by_title_; }
 
   // The Kinect's tilt motor and accelerometer, as XAM's tilt functions see
   // them. Virtual for now: no backend drives a real motor yet.
@@ -123,6 +125,7 @@ class KinectCamera {
 
   object_ref<XHostThread> worker_;
   std::atomic<bool> worker_running_ = false;
+  std::atomic<bool> used_by_title_ = false;
 
   // Worker-only: the newest device frame and the frame counter the title
   // sees.

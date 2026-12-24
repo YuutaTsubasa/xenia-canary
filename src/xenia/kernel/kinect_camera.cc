@@ -292,6 +292,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
     case kRequestStart: {
       std::lock_guard<std::mutex> guard(lock_);
       streaming_ = true;
+      used_by_title_ = true;
       gpu::SetMemexportReadbackRequired(cvars::motion_tracker_readback);
       gpu::SetResolveReadbackRequired(TrackerResolveReadback());
       return X_STATUS_SUCCESS;
@@ -454,6 +455,7 @@ void KinectCamera::ResetForNextTitle() {
     colour_reads_.clear();
     settings_requests_.clear();
     streaming_ = false;
+    used_by_title_ = false;
     gpu::SetMemexportReadbackRequired(false);
     gpu::SetResolveReadbackRequired(gpu::ReadbackResolveMode::kDisabled);
     exposure_ = ColourExposure();

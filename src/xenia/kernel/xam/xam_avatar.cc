@@ -9,6 +9,7 @@
 
 #include "xenia/kernel/xam/xam_avatar.h"
 #include "xenia/base/logging.h"
+#include "xenia/kernel/kinect_camera.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/xam_private.h"
 
@@ -156,6 +157,15 @@ dword_result_t XamAvatarGetAssets_entry(
     std::memset(result_buffer_ptr, 0, kEmptyAssetsSize);
     *result_buffer_ptr =
         result_buffer_ptr.guest_address() + kEmptyAssetsSize / 2;
+  }
+
+  // Kinect Sports: Season Two waits for its players' avatars before a match
+  // and never stops loading after a failure. The empty result above is one it
+  // can go on with, so tell a title that uses the Kinect it succeeded.
+  if (overlapped_ptr && kernel_state()->kinect_camera()->UsedByTitle()) {
+    kernel_state()->CompleteOverlappedImmediate(overlapped_ptr,
+                                                X_ERROR_SUCCESS);
+    return X_ERROR_IO_PENDING;
   }
 
   // 58410907 doesn't crash if we return failure.
