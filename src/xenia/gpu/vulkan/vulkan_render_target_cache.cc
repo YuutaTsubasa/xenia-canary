@@ -2464,8 +2464,8 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
   FramebufferKey key;
   key.render_pass_key = render_pass_key;
   key.pitch_tiles_at_32bpp = pitch_tiles_at_32bpp;
-  key.scale_native = uint32_t(
-      IsScaleNativeForPitch(pitch_tiles_at_32bpp, render_pass_key.msaa_samples));
+  key.scale_native = uint32_t(IsScaleNativeForPitch(
+      pitch_tiles_at_32bpp, render_pass_key.msaa_samples));
   if (render_pass_key.depth_and_color_used & (1 << 0)) {
     key.depth_base_tiles = depth_and_color_render_targets[0]->key().base_tiles;
   }
