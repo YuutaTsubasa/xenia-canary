@@ -2464,6 +2464,8 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
   FramebufferKey key;
   key.render_pass_key = render_pass_key;
   key.pitch_tiles_at_32bpp = pitch_tiles_at_32bpp;
+  key.scale_native = uint32_t(
+      IsScaleNativeForPitch(pitch_tiles_at_32bpp, render_pass_key.msaa_samples));
   if (render_pass_key.depth_and_color_used & (1 << 0)) {
     key.depth_base_tiles = depth_and_color_render_targets[0]->key().base_tiles;
   }
@@ -2530,7 +2532,7 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
   framebuffer_create_info.pAttachments = attachments;
   VkExtent2D host_extent;
   // The scale class is a function of the pitch and MSAA mode, so a
-  // framebuffer can never mix classes and the key needs no scale bit.
+  // framebuffer can never mix classes.
   uint32_t framebuffer_scale_x = draw_resolution_scale_x();
   uint32_t framebuffer_scale_y = draw_resolution_scale_y();
   if (pitch_tiles_at_32bpp) {

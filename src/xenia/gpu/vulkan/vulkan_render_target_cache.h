@@ -505,6 +505,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
     uint32_t color_2_base_tiles : xenos::kEdramBaseTilesBits;  // 77
     uint32_t color_3_base_tiles : xenos::kEdramBaseTilesBits;  // 90
+    // Same as RenderTargetKey::scale_native. The pitch alone doesn't tell, as
+    // SetNativeScalePitchRequired moves the limit while the title runs.
+    uint32_t scale_native : 1;  // 91
 
     // Including all the padding, for a stable hash.
     FramebufferKey() { Reset(); }
