@@ -49,6 +49,10 @@ namespace kernel {
 
 namespace {
 
+// The widest surface the title's skeleton tracker draws to: 640x240 in tiles
+// of 16x16.
+constexpr uint32_t kTrackerSurfacePitch = 640;
+
 // What the title gives up on (§2, code 35's callback treats it as final).
 // The console's exact value for "no camera" is not known; this is NT's
 // STATUS_DEVICE_NOT_CONNECTED.
@@ -270,6 +274,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
       std::lock_guard<std::mutex> guard(lock_);
       streaming_ = true;
       gpu::SetMemexportReadbackRequired(cvars::motion_tracker_readback);
+      gpu::SetNativeScalePitchRequired(kTrackerSurfacePitch);
       return X_STATUS_SUCCESS;
     }
     case kRequestStop: {
@@ -279,6 +284,7 @@ X_STATUS KinectCamera::HandleRequest(uint32_t block, uint32_t request,
         std::lock_guard<std::mutex> guard(lock_);
         streaming_ = false;
         gpu::SetMemexportReadbackRequired(false);
+        gpu::SetNativeScalePitchRequired(0);
       }
       wake_.notify_all();
       return X_STATUS_SUCCESS;
@@ -430,6 +436,7 @@ void KinectCamera::ResetForNextTitle() {
     settings_requests_.clear();
     streaming_ = false;
     gpu::SetMemexportReadbackRequired(false);
+    gpu::SetNativeScalePitchRequired(0);
     exposure_ = ColourExposure();
     exposure_logs_ = 0;
     request_logged_ = {};

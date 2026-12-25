@@ -9,6 +9,7 @@
 
 #include "xenia/gpu/render_target_cache.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -16,6 +17,7 @@
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/math.h"
+#include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/draw_util.h"
 #include "xenia/gpu/register_file.h"
 #include "xenia/gpu/registers.h"
@@ -625,6 +627,10 @@ void RenderTargetCache::ClearCache() {
 
 void RenderTargetCache::BeginFrame() { ResetAccumulatedRenderTargets(); }
 
+void RenderTargetCache::UpdateNativeScalePitchRequired() {
+  native_scale_pitch_required_ = GetNativeScalePitchRequired();
+}
+
 int32_t RenderTargetCache::GetWindowOffsetTiles(
     const RegisterFile& regs, reg::RB_DEPTHCONTROL normalized_depth_control,
     uint32_t normalized_color_mask, uint64_t frame) {
@@ -676,7 +682,9 @@ int32_t RenderTargetCache::GetWindowOffsetTiles(
 
 bool RenderTargetCache::IsScaleNativeForPitch(
     uint32_t pitch_tiles_at_32bpp, xenos::MsaaSamples msaa_samples) const {
-  uint32_t threshold = cvars::draw_resolution_scale_threshold;
+  uint32_t threshold =
+      std::max(uint32_t(cvars::draw_resolution_scale_threshold),
+               native_scale_pitch_required_);
   if (!threshold || !IsDrawResolutionScaled() ||
       GetPath() != Path::kHostRenderTargets) {
     return false;

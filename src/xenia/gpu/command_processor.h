@@ -51,6 +51,13 @@ bool GetGPUSetting(GPUSetting setting);
 // While true, memory export is read back whatever readback_memexport says: a
 // title's Kinect skeleton tracker reads its results on the CPU.
 void SetMemexportReadbackRequired(bool required);
+// Render targets with a surface pitch of up to this many pixels are drawn at
+// the guest's own resolution from the next frame on, as if
+// draw_resolution_scale_threshold were at least this; 0 to stop. A title's
+// Kinect skeleton tracker calculates with shaders, and its results are not
+// pictures that can be scaled.
+void SetNativeScalePitchRequired(uint32_t pitch_pixels);
+uint32_t GetNativeScalePitchRequired();
 ZPDMode GetZPDMode();
 void SetZPDMode(const std::string& mode);
 

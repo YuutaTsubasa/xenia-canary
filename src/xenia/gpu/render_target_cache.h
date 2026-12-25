@@ -235,6 +235,10 @@ class RenderTargetCache {
 
   virtual void BeginFrame();
 
+  // Reads GetNativeScalePitchRequired. The command processors call this as a
+  // frame opens and never within one, so that no draw sees two scales.
+  void UpdateNativeScalePitchRequired();
+
   // Keeps each tile on one window offset path. If a draw has to leave its
   // offset in the viewport, later draws with the same offset, surface pitch,
   // and MSAA do the same until a frame passes without one. This keeps a tiled
@@ -698,6 +702,8 @@ class RenderTargetCache {
   const RegisterFile& register_file_;
   uint32_t draw_resolution_scale_x_;
   uint32_t draw_resolution_scale_y_;
+  // GetNativeScalePitchRequired as the frame opened.
+  uint32_t native_scale_pitch_required_ = 0;
   divisors::MagicDiv draw_resolution_scale_x_divisor_;
   divisors::MagicDiv draw_resolution_scale_y_divisor_;
   uint32_t edram_tile_count_;

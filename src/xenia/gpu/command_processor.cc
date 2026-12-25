@@ -119,11 +119,18 @@ namespace gpu {
 
 namespace {
 std::atomic<bool> memexport_readback_required{false};
+std::atomic<uint32_t> native_scale_pitch_required{0};
 }  // namespace
 
 void SetMemexportReadbackRequired(bool required) {
   memexport_readback_required = required;
 }
+
+void SetNativeScalePitchRequired(uint32_t pitch_pixels) {
+  native_scale_pitch_required = pitch_pixels;
+}
+
+uint32_t GetNativeScalePitchRequired() { return native_scale_pitch_required; }
 
 // This should be written completely differently with support for different
 // types.
