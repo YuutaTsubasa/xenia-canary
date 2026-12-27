@@ -434,6 +434,11 @@ void KinectCamera::ResetForNextTitle() {
     depth_reads_.clear();
     colour_reads_.clear();
     settings_requests_.clear();
+    // Level again, no floor remembered. A real motor stays where the last title
+    // left it, but the angle that title chose can leave this title's player at
+    // the edge of the picture, and with a floor remembered it does not aim
+    // again by itself.
+    tilt_.Reset();
     streaming_ = false;
     gpu::SetMemexportReadbackRequired(false);
     gpu::SetNativeScalePitchRequired(0);
