@@ -363,8 +363,8 @@ X_HRESULT XamApp::ExecuteDispatchMessage(uint32_t message, uint32_t buffer_ptr,
                                        0);
         }
       }
-      static std::atomic<uint32_t> logged{0};
-      if (logged.fetch_add(1) < 6) {
+      static std::atomic<uint64_t> logged{0};
+      if (kernel_state_->nui()->FirstCalls(logged, 6)) {
         XELOGI("XamApp: the title {} its stored face data (0x{:05X}); said {}",
                message == 0x0002A004   ? "wrote"
                : message == 0x0002A005 ? "asked for"
@@ -586,6 +586,7 @@ void XamApp::OnTitleEnded() {
   for (uint32_t i = 0; i < NUIController::kIdentityEntries; ++i) {
     kernel_state_->nui()->SetEntryUser(i, -1);
   }
+  kernel_state_->nui()->OnTitleEnded();
 }
 
 // With motion_sign_in_first_user, says that the first tracked skeleton in a

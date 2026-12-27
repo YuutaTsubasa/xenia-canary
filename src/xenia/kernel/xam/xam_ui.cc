@@ -2430,6 +2430,14 @@ void xeDrawUPnPAndPorts(xe::ui::ImGuiDrawer* imgui_drawer,
 
 X_RESULT xeXamShowSigninUI(uint32_t user_index, uint32_t users_needed,
                            uint32_t flags) {
+  // Shows in a tester's log whether a title stuck on its own sign-in screen
+  // ever asked for the system's.
+  static std::atomic<uint64_t> calls{0};
+  if (kernel_state()->nui()->FirstCalls(calls, 6)) {
+    XELOGI(
+        "Sign-in UI: the title asked for {} player(s), user {}, flags {:08X}",
+        users_needed, int32_t(user_index), flags);
+  }
   // Mask values vary. Probably matching user types? Local/remote?
   // Games seem to sit and loop until we trigger sign in notification.
   if (users_needed != 1 && users_needed != 2 && users_needed != 4) {

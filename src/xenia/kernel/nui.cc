@@ -71,6 +71,19 @@ void NUIController::SetEntryUser(uint32_t entry, int32_t user) {
     entry_users_[entry] = user;
   }
 }
+bool NUIController::FirstCalls(std::atomic<uint64_t>& calls, uint32_t limit) {
+  // The title's number in the high half, its calls so far in the low half.
+  const uint64_t title = uint64_t(titles_ended_.load()) << 32;
+  uint64_t seen = calls.load();
+  uint64_t next;
+  do {
+    next = (seen >> 32 << 32) == title ? seen + 1 : title + 1;
+    if (uint32_t(next) > limit) {
+      return false;
+    }
+  } while (!calls.compare_exchange_weak(seen, next));
+  return true;
+}
 
 }  // namespace kernel
 }  // namespace xe

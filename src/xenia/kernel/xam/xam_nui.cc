@@ -103,8 +103,8 @@ DECLARE_XAM_EXPORT1(XamNuiGetDeviceStatus, kNone, kStub);
 // The Kinect identity calls (which signed-in player is which person in front
 // of the camera) are mostly stubs. Log the first few calls of each, so the log
 // of a title stuck on a Kinect sign-in screen shows which ones it asks.
-static bool FirstIdentityCall(std::atomic<uint32_t>& count) {
-  return count.fetch_add(1) < 3;
+static bool FirstIdentityCall(std::atomic<uint64_t>& count) {
+  return kernel_state()->nui()->FirstCalls(count, 3);
 }
 
 // The first signed-in player, for motion_sign_in_first_user; -1 for none.
@@ -126,8 +126,8 @@ static int32_t FirstSignedInUser() {
 // in Kinect Sports and Nike+ Kinect Training). Now an entry belongs to a
 // player only once the title has learned a face into it (XamApp, 0x2C003).
 dword_result_t XamUserNuiGetUserIndex_entry(dword_t entry, lpdword_t index) {
-  static std::atomic<uint32_t> count{0};
-  const bool log = count.fetch_add(1) < 12;
+  static std::atomic<uint64_t> count{0};
+  const bool log = kernel_state()->nui()->FirstCalls(count, 12);
   const int32_t user = kernel_state()->nui()->GetEntryUser(entry);
   if (user >= 0 && index) {
     *index = uint32_t(user);
@@ -152,7 +152,7 @@ DECLARE_XAM_EXPORT1(XamUserNuiGetUserIndex, kNone, kStub);
 // is, as before.
 dword_result_t XamUserNuiGetEnrollmentIndex_entry(dword_t user_index,
                                                   lpdword_t enrollment) {
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   const bool log = FirstIdentityCall(count);
   const bool enrolled = cvars::motion_sign_in_first_user &&
                         user_index < XUserMaxUserCount &&
@@ -179,7 +179,7 @@ dword_result_t XamUserNuiGetUserIndexForSignin_entry(lpdword_t user_index) {
     return X_E_INVALIDARG;
   }
 
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   const bool log = FirstIdentityCall(count);
   for (uint32_t i = 0; i < XUserMaxUserCount; i++) {
     auto profile = kernel_state()->xam_state()->GetUserProfile(i);
@@ -203,7 +203,7 @@ dword_result_t XamUserNuiGetUserIndexForBind_entry(lpdword_t user_index) {
   if (!user_index) {
     return X_E_INVALIDARG;
   }
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   const bool log = FirstIdentityCall(count);
   int32_t user = cvars::motion_sign_in_first_user ? FirstSignedInUser() : -1;
   if (user >= 0) {
@@ -557,7 +557,7 @@ dword_result_t XamNuiIdentityEnrollForSignIn_entry(dword_t unk1, qword_t unk2,
   /* Notes:
      - Decompiler issues so double check
   */
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   if (FirstIdentityCall(count)) {
     XELOGI(
         "XamNuiIdentityEnrollForSignIn({:08X}, {:016X}, {:016X}, {:08X}): "
@@ -576,7 +576,7 @@ dword_result_t XamNuiIdentityEnrollForSignIn_entry(dword_t unk1, qword_t unk2,
 DECLARE_XAM_EXPORT1(XamNuiIdentityEnrollForSignIn, kNone, kStub);
 
 dword_result_t XamNuiIdentityAbort_entry(dword_t unk) {
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   if (FirstIdentityCall(count)) {
     XELOGI("XamNuiIdentityAbort({:08X}): failed (not done)", uint32_t(unk));
   }
@@ -593,7 +593,7 @@ DECLARE_XAM_EXPORT1(XamNuiIdentityAbort, kNone, kStub);
 // Other
 dword_result_t XamUserNuiEnableBiometric_entry(dword_t user_index,
                                                int_t enable) {
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   if (FirstIdentityCall(count)) {
     XELOGI("XamUserNuiEnableBiometric(user {}, {}): failed (not done)",
            uint32_t(user_index), int32_t(enable));
@@ -615,7 +615,7 @@ DECLARE_XAM_EXPORT1(XamUserNuiEnableBiometric, kNone, kStub);
 dword_result_t XamReadBiometricData_entry(qword_t id, lpdword_t sequence,
                                           lpvoid_t buffer, lpdword_t size,
                                           lpvoid_t overlapped) {
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   if (FirstIdentityCall(count)) {
     XELOGI("XamReadBiometricData({:016X}): nothing stored",
            uint64_t(id));
@@ -635,7 +635,7 @@ DECLARE_XAM_EXPORT1(XamReadBiometricData, kNone, kStub);
 dword_result_t XamWriteBiometricData_entry(qword_t id, lpdword_t sequence,
                                            lpvoid_t buffer, lpdword_t size,
                                            lpvoid_t overlapped) {
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   if (FirstIdentityCall(count)) {
     XELOGI("XamWriteBiometricData({:016X}, {} bytes): accepted, not kept",
            uint64_t(id), size ? uint32_t(*size) : 0u);
@@ -655,7 +655,7 @@ DECLARE_XAM_EXPORT1(XamWriteBiometricData, kNone, kStub);
 // ones it opened. Xenia has no file cache, so nothing opens, and resetting
 // and closing succeed.
 dword_result_t XamCacheOpenFile_entry(lpvoid_t record) {
-  static std::atomic<uint32_t> count{0};
+  static std::atomic<uint64_t> count{0};
   if (FirstIdentityCall(count)) {
     XELOGI("XamCacheOpenFile: no file cache, nothing opened");
   }

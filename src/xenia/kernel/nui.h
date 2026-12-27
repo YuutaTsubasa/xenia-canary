@@ -59,7 +59,15 @@ class NUIController {
   int32_t GetEntryUser(uint32_t entry);
   void SetEntryUser(uint32_t entry, int32_t user);
 
+  // For log lines about a call a title may make every frame: whether this is
+  // one of the first `limit` calls since the title started. `calls` belongs
+  // to the log line. Several titles can run one after another in a process,
+  // so a count for the whole process would leave the later ones out.
+  bool FirstCalls(std::atomic<uint64_t>& calls, uint32_t limit);
+  void OnTitleEnded() { ++titles_ended_; }
+
  private:
+  std::atomic<uint32_t> titles_ended_ = 0;
   uint32_t nui_data_ptr = 0x1;  // Meant to be a ptr to a larger structure
   char nui_unknown_2 = 0x1;     // exists at 0x50 within nui data structure
   uint32_t engaged_tracking_id =
