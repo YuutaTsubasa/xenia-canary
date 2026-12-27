@@ -53,6 +53,11 @@ namespace {
 // of 16x16.
 constexpr uint32_t kTrackerSurfacePitch = 640;
 
+// Where a title's Kinect library points the motor to look for the floor, and
+// how many frames it may stay there. It turns back after 60 to 110 frames.
+constexpr int32_t kFloorSearchDegrees = -25;
+constexpr uint32_t kFloorSearchFrames = 600;
+
 // What the title gives up on (§2, code 35's callback treats it as final).
 // The console's exact value for "no camera" is not known; this is NT's
 // STATUS_DEVICE_NOT_CONNECTED.
@@ -817,6 +822,16 @@ void KinectCamera::ReportHead() {
 void KinectCamera::ReportTilt() {
   if (!title_depth_ || filled_angle_ == shown_angle_) {
     ++frames_at_angle_;
+    // Your Shape was seen to stay there for good, with the player's head
+    // above the picture, so that it never found anyone.
+    if (shown_angle_ == kFloorSearchDegrees &&
+        frames_at_angle_ == kFloorSearchFrames) {
+      XELOGW(
+          "Kinect camera: the title left the motor at {} degrees for {} "
+          "frames; levelling it",
+          shown_angle_, frames_at_angle_);
+      tilt_.SetAngle(0);
+    }
     return;
   }
   auto summary = hid::motion::SummarizeDepth(*title_depth_);
