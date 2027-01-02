@@ -56,7 +56,7 @@ constexpr uint32_t kTrackerSurfacePitch = 640;
 // Where a title's Kinect library points the motor to look for the floor, and
 // how many frames it may stay there. It turns back after 60 to 110 frames.
 constexpr int32_t kFloorSearchDegrees = -25;
-constexpr uint32_t kFloorSearchFrames = 600;
+constexpr uint32_t kFloorSearchFrames = 240;
 
 // What the title gives up on (§2, code 35's callback treats it as final).
 // The console's exact value for "no camera" is not known; this is NT's
